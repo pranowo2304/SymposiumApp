@@ -219,13 +219,14 @@ service cloud.firestore {
     function isValidExhibitor(data) {
       return data.keys().hasAll(['id', 'name', 'boothNumber', 'category', 'zone', 'isPublished', 'updatedAt']) &&
         data.keys().hasOnly([
-          'id', 'name', 'boothNumber', 'category', 'zone', 'tagline', 'description',
+          'id', 'name', 'boothNumber', 'logoUrl', 'category', 'zone', 'tagline', 'description',
           'featuredProducts', 'contactEmail', 'website', 'phone', 'demoSchedule',
           'highlight', 'isPublished', 'updatedAt'
         ]) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
         data.boothNumber is string && data.boothNumber.size() >= 1 && data.boothNumber.size() <= 40 &&
+        isValidOptionalString(data, 'logoUrl', 500000) &&
         data.category in ['Farmasi', 'Alat Medis & Diagnostik', 'Teknologi & AI', 'Rumah Sakit & Lab'] &&
         data.zone is string && data.zone.size() >= 1 && data.zone.size() <= 120 &&
         isValidOptionalString(data, 'tagline', 250) &&

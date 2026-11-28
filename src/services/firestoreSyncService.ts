@@ -518,6 +518,7 @@ function sanitizeExhibitorPayload(exhibitor: Exhibitor) {
       id: clampStr(exhibitor.id || docId, 128),
       name: clampStr(exhibitor.name, 200, 'Exhibitor'),
       boothNumber: clampStr(exhibitor.boothNumber, 40, 'A1'),
+      logoUrl: clampStr(exhibitor.logoUrl, 500000),
       category,
       zone: clampStr(exhibitor.zone, 120, 'Exhibition Hall'),
       tagline: clampStr(exhibitor.tagline, 250),

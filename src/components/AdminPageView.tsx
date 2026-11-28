@@ -655,9 +655,11 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
   // -------------------------------------------------------------
   const [isExhibitorModalOpen, setIsExhibitorModalOpen] = useState<boolean>(false);
   const [editingExhibitorId, setEditingExhibitorId] = useState<string | null>(null);
+  const [isProcessingExhibitorLogo, setIsProcessingExhibitorLogo] = useState<boolean>(false);
   const [exhibitorForm, setExhibitorForm] = useState<Omit<Exhibitor, 'id'>>({
     name: '',
     boothNumber: '',
+    logoUrl: '',
     category: 'Farmasi',
     zone: 'Zona A (Main Pharma Hall)',
     tagline: '',
@@ -671,12 +673,105 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
   });
   const [productsRaw, setProductsRaw] = useState<string>('');
 
+  const handleExhibitorLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      showToast('Format file tidak valid. Pilih file gambar logo (PNG, JPG, WebP, atau SVG).');
+      return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('Ukuran file logo terlalu besar (maksimal 10 MB).');
+      return;
+    }
+
+    setIsProcessingExhibitorLogo(true);
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setIsProcessingExhibitorLogo(false);
+      showToast('Gagal membaca file logo. Silakan coba file lain.');
+    };
+    reader.onload = () => {
+      const rawDataUrl = reader.result as string;
+
+      // Small SVG logos can be stored directly without rasterizing
+      if (file.type === 'image/svg+xml' && rawDataUrl.length <= 350000) {
+        setExhibitorForm((prev) => ({ ...prev, logoUrl: rawDataUrl }));
+        setIsProcessingExhibitorLogo(false);
+        showToast('Logo peserta pameran (SVG) berhasil diunggah!');
+        return;
+      }
+
+      const img = new Image();
+      img.onerror = () => {
+        setIsProcessingExhibitorLogo(false);
+        showToast('File gambar logo tidak dapat diproses.');
+      };
+      img.onload = () => {
+        try {
+          const MAX_DIM = 512;
+          let width = img.naturalWidth || MAX_DIM;
+          let height = img.naturalHeight || MAX_DIM;
+          if (width > MAX_DIM || height > MAX_DIM) {
+            const ratio = Math.min(MAX_DIM / width, MAX_DIM / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            throw new Error('Canvas not supported');
+          }
+
+          // Preserve transparency first using WebP/PNG
+          ctx.clearRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+
+          let compressed = canvas.toDataURL('image/webp', 0.88);
+          if (!compressed.startsWith('data:image/webp') || compressed.length > 380000) {
+            compressed = canvas.toDataURL('image/png');
+          }
+          if (compressed.length > 380000) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+            compressed = canvas.toDataURL('image/jpeg', 0.85);
+          }
+          if (compressed.length > 440000) {
+            compressed = canvas.toDataURL('image/jpeg', 0.65);
+          }
+
+          setExhibitorForm((prev) => ({ ...prev, logoUrl: compressed }));
+          showToast('Logo peserta pameran berhasil diunggah & dioptimalkan!');
+        } catch {
+          if (rawDataUrl.length <= 440000) {
+            setExhibitorForm((prev) => ({ ...prev, logoUrl: rawDataUrl }));
+            showToast('Logo peserta pameran berhasil diunggah!');
+          } else {
+            showToast('Gagal mengompresi logo. Gunakan file gambar yang lebih kecil.');
+          }
+        } finally {
+          setIsProcessingExhibitorLogo(false);
+        }
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleOpenExhibitorModal = (exhibitor?: Exhibitor) => {
     if (exhibitor) {
       setEditingExhibitorId(exhibitor.id);
       setExhibitorForm({
         name: exhibitor.name,
         boothNumber: exhibitor.boothNumber,
+        logoUrl: exhibitor.logoUrl || '',
         category: exhibitor.category,
         zone: exhibitor.zone,
         tagline: exhibitor.tagline,
@@ -697,6 +792,7 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
       setExhibitorForm({
         name: '',
         boothNumber: 'A-05',
+        logoUrl: '',
         category: 'Farmasi',
         zone: 'Zona A (Main Pharma Hall)',
         tagline: 'Inovasi Terapi Medis Terdepan',
@@ -724,6 +820,7 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
 
     const payload: Exhibitor = {
       ...exhibitorForm,
+      logoUrl: exhibitorForm.logoUrl?.trim() || '',
       featuredProducts: prods,
       id: editingExhibitorId || `ex-${Date.now()}`
     };
@@ -2238,14 +2335,27 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
                       </span>
                     </div>
 
-                    <div>
-                      <h3 className="text-base font-black text-white">
-                        {ex.name}
-                      </h3>
-                      <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5">
-                        <MapPin className="w-3 h-3 text-rose-400" />
-                        <span>{ex.zone}</span>
-                      </p>
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-xl bg-white border border-slate-700 flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
+                        {ex.logoUrl ? (
+                          <img
+                            src={ex.logoUrl}
+                            alt={`Logo ${ex.name}`}
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <Store className="w-5 h-5 text-slate-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-base font-black text-white truncate">
+                          {ex.name}
+                        </h3>
+                        <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5 truncate">
+                          <MapPin className="w-3 h-3 text-rose-400 shrink-0" />
+                          <span className="truncate">{ex.zone}</span>
+                        </p>
+                      </div>
                     </div>
 
                     <p className="text-xs font-semibold text-amber-300 bg-amber-500/10 p-2 rounded-lg border border-amber-500/20">
@@ -3068,6 +3178,76 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveExhibitor} className="p-4 space-y-4 overflow-y-auto flex-1 text-xs sm:text-sm">
+              {/* Upload Logo Peserta Pameran */}
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-slate-200 flex items-center gap-1.5">
+                    <ImageIcon className="w-4 h-4 text-orange-400" />
+                    <span>Logo Peserta Pameran / Perusahaan</span>
+                  </label>
+                  {exhibitorForm.logoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setExhibitorForm({ ...exhibitorForm, logoUrl: '' })}
+                      className="text-[11px] font-bold text-rose-400 hover:text-rose-300 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus Logo</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-3.5">
+                  <div className="w-20 h-20 rounded-xl bg-white border border-slate-700 flex items-center justify-center p-2 shrink-0 overflow-hidden shadow-inner">
+                    {exhibitorForm.logoUrl ? (
+                      <img
+                        src={exhibitorForm.logoUrl}
+                        alt="Preview Logo Pameran"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <Store className="w-8 h-8 text-slate-300" />
+                    )}
+                  </div>
+
+                  <div className="flex-1 w-full space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>
+                          {isProcessingExhibitorLogo
+                            ? 'Mengoptimalkan...'
+                            : exhibitorForm.logoUrl
+                              ? 'Ganti File Logo'
+                              : 'Unggah File Logo'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          className="hidden"
+                          disabled={isProcessingExhibitorLogo}
+                          onChange={handleExhibitorLogoUpload}
+                        />
+                      </label>
+                      <span className="text-[11px] text-slate-400">
+                        PNG transparan, JPG, WebP, atau SVG (maks 10 MB)
+                      </span>
+                    </div>
+
+                    <div className="relative">
+                      <LinkIcon className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        placeholder="Atau tempel URL logo (https://...)"
+                        value={exhibitorForm.logoUrl?.startsWith('data:') ? '' : exhibitorForm.logoUrl || ''}
+                        onChange={(e) => setExhibitorForm({ ...exhibitorForm, logoUrl: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="font-bold text-slate-300 block">Nama Perusahaan / Eksibitor:</label>

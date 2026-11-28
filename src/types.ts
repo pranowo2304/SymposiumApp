@@ -220,6 +220,7 @@ export interface Exhibitor {
   id: string;
   name: string;
   boothNumber: string;
+  logoUrl?: string;
   category: 'Farmasi' | 'Alat Medis & Diagnostik' | 'Teknologi & AI' | 'Rumah Sakit & Lab';
   zone: string;
   tagline: string;

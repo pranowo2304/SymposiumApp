@@ -39,8 +39,17 @@ export const ExhibitionView: React.FC<ExhibitionViewProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua Kategori');
   const [selectedZone, setSelectedZone] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
 
   const sourceExhibitors = exhibitors !== undefined ? exhibitors : EXHIBITORS_DATA;
+
+  const exhibitorsWithLogos = useMemo(
+    () =>
+      sourceExhibitors.filter(
+        (ex) => Boolean(ex.logoUrl?.trim()) && !brokenLogoIds[ex.id]
+      ),
+    [sourceExhibitors, brokenLogoIds]
+  );
 
   const categories = useMemo(() => {
     const extraCategories = Array.from(
@@ -205,6 +214,54 @@ export const ExhibitionView: React.FC<ExhibitionViewProps> = ({
         )}
       </div>
 
+      {/* Logo Showcase Strip (appears automatically when exhibitors have uploaded logos) */}
+      {exhibitorsWithLogos.length > 0 && (
+        <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              Peserta Pameran &amp; Mitra Industri
+            </span>
+            <span className="text-[11px] font-semibold text-slate-400">
+              Ketuk logo untuk mencari booth
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-0.5">
+            {exhibitorsWithLogos.map((ex) => (
+              <button
+                key={ex.id}
+                type="button"
+                onClick={() => {
+                  setSelectedCategory('Semua Kategori');
+                  setSelectedZone('all');
+                  setSearchQuery(ex.name);
+                }}
+                title={`${ex.name} — Booth ${ex.boothNumber}`}
+                className="group shrink-0 flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 transition-all cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center overflow-hidden shrink-0">
+                  <img
+                    src={ex.logoUrl}
+                    alt={`Logo ${ex.name}`}
+                    onError={() =>
+                      setBrokenLogoIds((prev) => ({ ...prev, [ex.id]: true }))
+                    }
+                    className="w-full h-full object-contain group-hover:scale-105 transition-transform"
+                  />
+                </div>
+                <div className="text-left max-w-[120px]">
+                  <span className="text-[11px] font-bold text-slate-800 block truncate">
+                    {ex.name}
+                  </span>
+                  <span className="text-[10px] font-semibold text-amber-700 block">
+                    Booth {ex.boothNumber}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Search & Filter Toolbar */}
       <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -303,15 +360,29 @@ export const ExhibitionView: React.FC<ExhibitionViewProps> = ({
                   </span>
                 </div>
 
-                {/* Company Name & Zone */}
-                <div>
-                  <h3 className="text-base font-black text-slate-900 leading-tight">
-                    {ex.name}
-                  </h3>
-                  <p className="text-xs text-slate-500 font-medium flex items-center gap-1 mt-0.5">
-                    <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
-                    <span>{getZoneDisplayLabel(ex)}</span>
-                  </p>
+                {/* Company Logo, Name & Zone */}
+                <div className="flex items-center gap-3.5">
+                  {ex.logoUrl?.trim() && !brokenLogoIds[ex.id] && (
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white border border-slate-200 p-1.5 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs">
+                      <img
+                        src={ex.logoUrl}
+                        alt={`Logo ${ex.name}`}
+                        onError={() =>
+                          setBrokenLogoIds((prev) => ({ ...prev, [ex.id]: true }))
+                        }
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-base font-black text-slate-900 leading-tight">
+                      {ex.name}
+                    </h3>
+                    <p className="text-xs text-slate-500 font-medium flex items-center gap-1 mt-0.5">
+                      <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
+                      <span className="truncate">{getZoneDisplayLabel(ex)}</span>
+                    </p>
+                  </div>
                 </div>
 
                 {/* Tagline */}

@@ -1313,7 +1313,18 @@ export const InteractiveVenueMap: React.FC<InteractiveVenueMapProps> = ({
                     key={ex.id}
                     className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-950/70 border border-amber-500/20 text-[11px]"
                   >
-                    <span className="font-bold text-slate-100 truncate">{ex.name}</span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      {ex.logoUrl?.trim() && (
+                        <div className="w-6 h-6 rounded bg-white p-0.5 flex items-center justify-center shrink-0 overflow-hidden">
+                          <img
+                            src={ex.logoUrl}
+                            alt={`Logo ${ex.name}`}
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+                      )}
+                      <span className="font-bold text-slate-100 truncate">{ex.name}</span>
+                    </div>
                     <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono font-bold text-[10px] shrink-0">
                       {ex.boothNumber}
                     </span>

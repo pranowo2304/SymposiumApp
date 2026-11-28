@@ -101,6 +101,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 200 },
         "boothNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "logoUrl": { "type": "string", "maxLength": 500000 },
         "category": {
           "type": "string",
           "enum": ["Farmasi", "Alat Medis & Diagnostik", "Teknologi & AI", "Rumah Sakit & Lab"]

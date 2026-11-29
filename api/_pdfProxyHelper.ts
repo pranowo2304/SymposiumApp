@@ -138,16 +138,33 @@ function sanitizeRangeHeader(rawRange: unknown): string | null {
   return null;
 }
 
+class PdfProxyUpstreamError extends Error {
+  statusCode: number;
+  code: string;
+  constructor(statusCode: number, code: string, message: string) {
+    super(message);
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
+
 async function fetchWithSafeRedirects(
   initialUrl: string,
   method: 'GET' | 'HEAD',
   rangeHeader: string | null,
   signal: AbortSignal
-): Promise<globalThis.Response> {
+): Promise<{ response: globalThis.Response; finalUrl: string }> {
   let currentUrl = initialUrl;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    await assertSafePublicUrl(currentUrl);
+    const parsed = await assertSafePublicUrl(currentUrl);
+    if (parsed.hostname.toLowerCase() === 'accounts.google.com') {
+      throw new PdfProxyUpstreamError(
+        403,
+        'DRIVE_PRIVATE',
+        'File Google Drive masih berstatus Dibatasi (Private). Ubah izin berbagi di Google Drive menjadi "Siapa saja yang memiliki link (Pelihat)" agar semua peserta bisa melihat pratinjau PDF.'
+      );
+    }
 
     const headers: Record<string, string> = {
       'User-Agent': 'Mozilla/5.0 (compatible; SymposiumPdfViewer/1.0)',
@@ -167,16 +184,39 @@ async function fetchWithSafeRedirects(
     if (resp.status >= 300 && resp.status < 400) {
       const location = resp.headers.get('location');
       if (!location) {
-        return resp;
+        return { response: resp, finalUrl: currentUrl };
       }
       currentUrl = new URL(location, currentUrl).toString();
       continue;
     }
 
-    return resp;
+    return { response: resp, finalUrl: currentUrl };
   }
 
   throw new Error('Terlalu banyak pengalihan (redirect) saat mengambil file PDF.');
+}
+
+/**
+ * Extracts Google Drive's virus-scan confirmation URL when Google returns an HTML
+ * confirmation form for very large public files (>100 MB or unscanned PDFs).
+ */
+function extractGoogleDriveConfirmUrl(html: string, currentUrl: string): string | null {
+  if (!html.includes('download-form') && !html.includes('confirm')) return null;
+  const actionMatch = html.match(/action="(https:\/\/drive\.usercontent\.google\.com\/download[^"]*)"/i);
+  const idMatch = html.match(/name="id"\s+value="([^"]+)"/i);
+  const confirmMatch = html.match(/name="confirm"\s+value="([^"]+)"/i);
+  const uuidMatch = html.match(/name="uuid"\s+value="([^"]+)"/i);
+
+  if (!idMatch?.[1]) return null;
+  const base = actionMatch?.[1]?.replace(/&amp;/g, '&') || 'https://drive.usercontent.google.com/download';
+  const nextUrl = new URL(base, currentUrl);
+  nextUrl.searchParams.set('id', idMatch[1]);
+  nextUrl.searchParams.set('export', 'download');
+  nextUrl.searchParams.set('confirm', confirmMatch?.[1] || 't');
+  if (uuidMatch?.[1]) {
+    nextUrl.searchParams.set('uuid', uuidMatch[1]);
+  }
+  return nextUrl.toString();
 }
 
 export interface PdfProxyResponseAdapter {
@@ -217,15 +257,51 @@ export async function handlePdfProxyRequest(params: {
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const upstream = await fetchWithSafeRedirects(
+    let { response: upstream, finalUrl } = await fetchWithSafeRedirects(
       normalizedUrl,
       upperMethod === 'HEAD' ? 'HEAD' : 'GET',
       safeRange,
       controller.signal
     );
 
+    // If Google Drive returned an HTML virus-scan confirmation page for a large public file, resolve it once
+    const initialCt = (upstream.headers.get('content-type') || '').toLowerCase();
+    if (
+      initialCt.includes('text/html') &&
+      (finalUrl.includes('drive.google.com') || finalUrl.includes('drive.usercontent.google.com'))
+    ) {
+      let htmlBody = '';
+      if (upperMethod === 'GET') {
+        htmlBody = await upstream.text();
+      } else {
+        const probe = await fetchWithSafeRedirects(finalUrl, 'GET', null, controller.signal);
+        htmlBody = await probe.response.text();
+      }
+
+      if (htmlBody.includes('accounts.google.com/v3/signin') || htmlBody.includes('ServiceLogin')) {
+        throw new PdfProxyUpstreamError(
+          403,
+          'DRIVE_PRIVATE',
+          'File Google Drive masih berstatus Dibatasi (Private). Ubah izin berbagi di Google Drive menjadi "Siapa saja yang memiliki link (Pelihat)" agar semua peserta bisa melihat pratinjau PDF.'
+        );
+      }
+
+      const confirmedUrl = extractGoogleDriveConfirmUrl(htmlBody, finalUrl);
+      if (confirmedUrl) {
+        const retried = await fetchWithSafeRedirects(
+          confirmedUrl,
+          upperMethod === 'HEAD' ? 'HEAD' : 'GET',
+          safeRange,
+          controller.signal
+        );
+        upstream = retried.response;
+        finalUrl = retried.finalUrl;
+      }
+    }
+
     if (!upstream.ok && upstream.status !== 206) {
-      res.status(upstream.status === 404 ? 404 : 502).json({
+      res.status(upstream.status === 404 ? 404 : upstream.status === 403 ? 403 : 502).json({
+        code: upstream.status === 403 || upstream.status === 401 ? 'DRIVE_PRIVATE' : 'UPSTREAM_ERROR',
         error:
           upstream.status === 403 || upstream.status === 401
             ? 'File PDF tidak dapat diakses secara publik (pastikan izin berbagi tautan diatur ke "Siapa saja yang memiliki link").'
@@ -250,8 +326,9 @@ export async function handlePdfProxyRequest(params: {
 
     if (upstreamContentType.includes('text/html') || !isAllowedUpstreamType) {
       res.status(422).json({
+        code: 'NOT_DIRECT_PDF',
         error:
-          'Tautan eksternal tidak mengembalikan file PDF langsung. Pastikan link Google Drive dibagikan untuk publik ("Anyone with the link") atau gunakan link file .pdf langsung.',
+          'Tautan eksternal tidak mengembalikan file PDF langsung. Pastikan link Google Drive dibagikan untuk publik ("Siapa saja yang memiliki link") atau gunakan link file .pdf langsung.',
       });
       return;
     }
@@ -358,8 +435,16 @@ export async function handlePdfProxyRequest(params: {
     });
     nodeStream.pipe(res.expressRes);
   } catch (err: any) {
+    if (err instanceof PdfProxyUpstreamError) {
+      res.status(err.statusCode).json({
+        code: err.code,
+        error: err.message,
+      });
+      return;
+    }
     const isAbort = err?.name === 'AbortError';
     res.status(isAbort ? 504 : 400).json({
+      code: isAbort ? 'TIMEOUT' : 'PROXY_ERROR',
       error: isAbort
         ? 'Waktu tunggu habis saat mengambil file PDF dari tautan eksternal.'
         : err?.message || 'Gagal memuat file PDF dari tautan eksternal.',

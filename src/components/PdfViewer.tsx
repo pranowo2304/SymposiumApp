@@ -338,8 +338,29 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
             data: new Uint8Array(buffer),
           });
         } else {
-          // Stream external PDF via secure server-side proxy (supports HTTP Range chunks for large Google Drive & hosting PDFs)
+          // Probe /api/pdf-proxy with Range bytes=0-1023 first so we get an exact actionable error if Drive is Private
           const proxyUrl = `/api/pdf-proxy?url=${encodeURIComponent(externalSourceUrl)}`;
+          const probeResp = await fetch(proxyUrl, {
+            method: 'GET',
+            headers: { Range: 'bytes=0-1023' },
+          });
+          if (cancelled) return;
+
+          if (!probeResp.ok && probeResp.status !== 206) {
+            let serverMsg = '';
+            try {
+              const errJson = await probeResp.json();
+              serverMsg = String(errJson?.error || '').trim();
+            } catch {
+              // ignore non-JSON error body
+            }
+            throw new Error(
+              serverMsg ||
+                'Pratinjau langsung tidak tersedia untuk tautan ini. Pastikan akses file bersifat Publik.'
+            );
+          }
+
+          // Stream external PDF via secure server-side proxy (supports HTTP Range chunks for large Google Drive & hosting PDFs)
           loadingTask = pdfjsLib.getDocument({
             url: proxyUrl,
             rangeChunkSize: 524288,
@@ -359,11 +380,13 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       } catch (err: any) {
         if (!cancelled) {
           if (hasExternalSource && externalPreviewUrl) {
-            // Gracefully fall back to external iframe embed when URL is not a direct public PDF
+            // Gracefully fall back to external iframe embed while surfacing the exact reason
             setRenderMode('iframe');
-            setExternalFallbackNote(
-              'Pratinjau langsung tidak tersedia untuk tautan ini (kemungkinan file berukuran sangat besar, bukan format PDF langsung, atau akses berbagi Google Drive belum disetel ke Publik). Gunakan tombol Buka / Unduh di kanan atas untuk membuka file secara penuh.'
-            );
+            const detail =
+              err?.message && !String(err.message).toLowerCase().includes('unexpected server response')
+                ? String(err.message)
+                : 'Pratinjau langsung tidak tersedia untuk tautan ini (pastikan akses berbagi Google Drive disetel ke "Siapa saja yang memiliki link").';
+            setExternalFallbackNote(detail);
           } else {
             console.error('PDF.js load error:', err);
             setParseError(

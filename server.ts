@@ -1,11 +1,11 @@
 import express, { type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
+import fs from 'fs';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { buildDynamicManifest, generateEventIconPng } from './api/_pwaHelper.js';
-import { handlePdfProxyRequest } from './api/_pdfProxyHelper.js';
+import { buildDynamicManifest, generateEventIconPng } from './api/_pwaHelper.ts';
+import { handlePdfProxyRequest } from './api/_pdfProxyHelper.ts';
 
 dotenv.config();
 
@@ -426,12 +426,20 @@ ATURAN WAJIB (SANGAT PENTING):
 });
 
 async function startServer() {
-  if (process.env.NODE_ENV === 'production') {
-    app.use(express.static(path.join(__dirname, 'dist')));
+  const distDir = path.join(__dirname, 'dist');
+  const distIndexPath = path.join(distDir, 'index.html');
+  const hasBuiltDist = fs.existsSync(distIndexPath);
+  const isDevMode =
+    process.env.NODE_ENV === 'development' ||
+    (process.env.NODE_ENV !== 'production' && !hasBuiltDist);
+
+  if (!isDevMode) {
+    app.use(express.static(distDir));
     app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+      res.sendFile(distIndexPath);
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -444,7 +452,7 @@ async function startServer() {
   }
 
   app.listen(Number(PORT), '0.0.0.0', () => {
-    console.log(`Server running at http://0.0.0.0:${PORT}`);
+    console.log(`Server running at http://0.0.0.0:${PORT} (${isDevMode ? 'dev' : 'production'})`);
   });
 }
 

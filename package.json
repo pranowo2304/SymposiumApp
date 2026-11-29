@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "NODE_ENV=development tsx server.ts",
     "build": "vite build",
     "build:gh-pages": "node scripts/deploy-gh-pages.mjs",
     "deploy:gh-pages": "node scripts/deploy-gh-pages.mjs --push",

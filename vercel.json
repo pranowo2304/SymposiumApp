@@ -15,7 +15,7 @@
   ],
   "headers": [
     {
-      "source": "/(index.html|sw.js|manifest.webmanifest)",
+      "source": "/(index.html|sw.js|manifest.webmanifest|api/pwa/manifest)",
       "headers": [
         {
           "key": "Cache-Control",

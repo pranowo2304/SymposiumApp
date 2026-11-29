@@ -7,6 +7,7 @@ import {VitePWA} from 'vite-plugin-pwa';
 export default defineConfig(() => {
   // Default to '/' on AI Studio & Vercel, or explicit repo base path (e.g. '/SymposiumApp/') on GitHub Pages
   const basePath = process.env.VITE_BASE_PATH || '/';
+  const isStaticGhPagesBuild = Boolean(process.env.VITE_BASE_PATH);
 
   return {
     base: basePath,
@@ -33,39 +34,41 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
         ],
-        manifest: {
-          id: basePath,
-          name: 'MUNAS 5 ADHPHKI 2026',
-          short_name: 'ADHPHKI 2026',
-          description:
-            'Aplikasi Mobile Resmi Konferensi Ilmiah Veteriner Nasional Hewan Kecil IV & Musyawarah Nasional V ADHPHKI 2026',
-          theme_color: '#065f46',
-          background_color: '#0f172a',
-          display: 'standalone',
-          orientation: 'portrait',
-          scope: basePath,
-          start_url: basePath,
-          icons: [
-            {
-              src: `${basePath}pwa-192x192.png`,
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: `${basePath}pwa-512x512.png`,
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: `${basePath}pwa-maskable-512x512.png`,
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
+        manifest: isStaticGhPagesBuild
+          ? {
+              id: basePath,
+              name: 'MUNAS 5 ADHPHKI 2026',
+              short_name: 'ADHPHKI 2026',
+              description:
+                'Aplikasi Mobile Resmi Konferensi Ilmiah Veteriner Nasional Hewan Kecil IV & Musyawarah Nasional V ADHPHKI 2026',
+              theme_color: '#065f46',
+              background_color: '#ffffff',
+              display: 'standalone',
+              orientation: 'portrait',
+              scope: basePath,
+              start_url: basePath,
+              icons: [
+                {
+                  src: `${basePath}pwa-192x192.png`,
+                  sizes: '192x192',
+                  type: 'image/png',
+                  purpose: 'any',
+                },
+                {
+                  src: `${basePath}pwa-512x512.png`,
+                  sizes: '512x512',
+                  type: 'image/png',
+                  purpose: 'any',
+                },
+                {
+                  src: `${basePath}pwa-maskable-512x512.png`,
+                  sizes: '512x512',
+                  type: 'image/png',
+                  purpose: 'maskable',
+                },
+              ],
+            }
+          : false,
         workbox: {
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           globPatterns: ['**/*.{js,mjs,css,html,ico,png,jpg,jpeg,svg,json,woff2}'],

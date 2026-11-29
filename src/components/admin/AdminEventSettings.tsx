@@ -246,7 +246,7 @@ export const AdminEventSettings: React.FC<AdminEventSettingsProps> = ({
     setHasChanges(true);
   };
 
-  // Handle Logo Upload from Local Device (converts to Base64)
+  // Handle Logo Upload from Local Device (optimizes to crisp 512x512 PNG so it never truncates in Firestore & matches PWA icon spec)
   const handleLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -256,16 +256,69 @@ export const AdminEventSettings: React.FC<AdminEventSettingsProps> = ({
       return;
     }
 
-    if (file.size > 2 * 1024 * 1024) {
-      onShowToast('Ukuran file gambar maksimal 2 MB agar performa aplikasi tetap cepat.');
+    if (file.size > 5 * 1024 * 1024) {
+      onShowToast('Ukuran file gambar maksimal 5 MB.');
       return;
     }
 
     const reader = new FileReader();
     reader.onload = (uploadEvent) => {
-      const base64String = uploadEvent.target?.result as string;
-      handleChange('logoUrl', base64String);
-      onShowToast('Logo berhasil dimuat dari file komputer!');
+      const rawDataUrl = uploadEvent.target?.result as string;
+      if (!rawDataUrl) return;
+
+      // Keep small SVG files verbatim
+      if (file.type === 'image/svg+xml' && rawDataUrl.length <= 250000) {
+        handleChange('logoUrl', rawDataUrl);
+        onShowToast('Logo SVG berhasil dimuat!');
+        return;
+      }
+
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 512;
+          const scale = Math.min(maxDim / img.naturalWidth, maxDim / img.naturalHeight, 1);
+          const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+          const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            handleChange('logoUrl', rawDataUrl);
+            onShowToast('Logo berhasil dimuat dari perangkat!');
+            return;
+          }
+
+          ctx.clearRect(0, 0, targetW, targetH);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+
+          let optimized = canvas.toDataURL('image/png');
+          if (optimized.length > 420000) {
+            // Fallback to slightly smaller dimensions if PNG is unusually dense
+            const compactScale = Math.min(384 / img.naturalWidth, 384 / img.naturalHeight, 1);
+            canvas.width = Math.max(1, Math.round(img.naturalWidth * compactScale));
+            canvas.height = Math.max(1, Math.round(img.naturalHeight * compactScale));
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            optimized = canvas.toDataURL('image/png');
+          }
+
+          handleChange('logoUrl', optimized);
+          onShowToast('Logo event berhasil dioptimalkan (512px PNG) & siap disimpan sebagai ikon aplikasi!');
+        } catch {
+          handleChange('logoUrl', rawDataUrl);
+          onShowToast('Logo berhasil dimuat dari file komputer!');
+        }
+      };
+      img.onerror = () => {
+        handleChange('logoUrl', rawDataUrl);
+        onShowToast('Logo berhasil dimuat dari file komputer!');
+      };
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
     e.target.value = '';

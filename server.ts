@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { buildDynamicManifest, generateEventIconPng } from './api/_pwaHelper.js';
 
 dotenv.config();
 
@@ -38,6 +39,51 @@ app.get('/api/health', (_req: Request, res: Response) => {
     hasApiKey: Boolean(process.env.GEMINI_API_KEY),
     timestamp: new Date().toISOString(),
   });
+});
+
+// Dynamic PWA Manifest endpoint (always synced with live Event Logo & metadata from Firestore)
+app.get(['/api/pwa/manifest', '/manifest.webmanifest'], async (_req: Request, res: Response) => {
+  try {
+    const manifest = await buildDynamicManifest();
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.status(200).send(JSON.stringify(manifest));
+  } catch (error) {
+    console.error('Failed to build dynamic PWA manifest:', error);
+    res.status(500).json({ error: 'Failed to generate manifest' });
+  }
+});
+
+// Dynamic PWA App Icon endpoint (serves live Event Logo as real HTTP PNG for Android/iOS install)
+app.get('/api/pwa/icon', async (req: Request, res: Response) => {
+  try {
+    const { buffer } = await generateEventIconPng(req.query.size, req.query.purpose);
+    const hasVersion = Boolean(req.query.v);
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader(
+      'Cache-Control',
+      hasVersion
+        ? 'public, max-age=86400, stale-while-revalidate=604800'
+        : 'public, max-age=60, must-revalidate'
+    );
+    res.status(200).send(buffer);
+  } catch (error) {
+    console.error('Failed to generate dynamic PWA icon:', error);
+    res.status(500).send('Failed to generate icon');
+  }
+});
+
+// Dynamic Apple Touch Icon endpoint (iOS Home Screen)
+app.get('/apple-touch-icon.png', async (_req: Request, res: Response) => {
+  try {
+    const { buffer } = await generateEventIconPng(180, 'apple');
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
+    res.status(200).send(buffer);
+  } catch (error) {
+    console.error('Failed to generate Apple Touch Icon:', error);
+    res.status(500).send('Failed to generate icon');
+  }
 });
 
 // AI PDF Schedule extraction endpoint

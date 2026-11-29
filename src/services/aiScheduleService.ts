@@ -104,6 +104,12 @@ export async function extractScheduleFromPdf(
     const rawBody = await response.json().catch(() => null);
 
     if (!response.ok) {
+      if (response.status === 405) {
+        throw new Error(
+          rawBody?.error ||
+            'Endpoint backend AI tidak aktif di alamat hosting ini (HTTP 405). Ini terjadi jika aplikasi dibuka melalui hosting statis (misalnya GitHub Pages) atau deployment Vercel belum memiliki API route & GEMINI_API_KEY. Buka lewat link aplikasi AI Studio atau deploy ulang ke Vercel dengan GEMINI_API_KEY.'
+        );
+      }
       throw new Error(rawBody?.error || `Server mengembalikan status ${response.status}`);
     }
 
@@ -157,6 +163,12 @@ export async function extractScheduleFromText(
     const rawBody = await response.json().catch(() => null);
 
     if (!response.ok) {
+      if (response.status === 405) {
+        throw new Error(
+          rawBody?.error ||
+            'Endpoint backend AI tidak aktif di alamat hosting ini (HTTP 405). Ini terjadi jika aplikasi dibuka melalui hosting statis (misalnya GitHub Pages) atau deployment Vercel belum memiliki API route & GEMINI_API_KEY. Buka lewat link aplikasi AI Studio atau deploy ulang ke Vercel dengan GEMINI_API_KEY.'
+        );
+      }
       throw new Error(rawBody?.error || `Server mengembalikan status ${response.status}`);
     }
 

@@ -36,6 +36,18 @@
             "workshop": { "type": "boolean" }
           }
         },
+        "autoSessionReminder": {
+          "type": "object",
+          "description": "Automatic session reminder settings (e.g. 15 minutes before start) using WhatsApp-style message template.",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "minutesBefore": { "type": "number" },
+            "scope": { "type": "string", "enum": ["all", "bookmarked"] },
+            "sound": { "type": "boolean" },
+            "senderName": { "type": "string", "maxLength": 120 },
+            "messageTemplate": { "type": "string", "maxLength": 1500 }
+          }
+        },
         "isPublished": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "updatedBy": { "type": "string", "maxLength": 128 }

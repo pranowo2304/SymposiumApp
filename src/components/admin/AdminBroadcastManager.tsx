@@ -21,14 +21,23 @@ import {
   Copy,
   Info
 } from 'lucide-react';
-import { BroadcastNotification, BroadcastType } from '../../types';
+import { AutoSessionReminderConfig, BroadcastNotification, BroadcastType, Session, SymposiumInfo } from '../../types';
 import { playBroadcastChime } from '../../utils/broadcastSound';
+import { AdminAutoSessionReminderPanel } from './AdminAutoSessionReminderPanel';
+import { normalizeAutoSessionReminder } from '../../utils/sessionAutoReminder';
 
 interface AdminBroadcastManagerProps {
   onSendBroadcast: (broadcast: BroadcastNotification) => void;
   onClearActiveBroadcast: () => void;
   activeBroadcast: BroadcastNotification | null;
   onShowToast: (msg: string) => void;
+  eventInfo?: SymposiumInfo;
+  sessions?: Session[];
+  onSaveEventInfo?: (info: SymposiumInfo) => void;
+  onPreviewSessionReminder?: (
+    session: Session,
+    overrideConfig?: Partial<AutoSessionReminderConfig>
+  ) => void;
 }
 
 // Pre-crafted broadcast templates for medical symposium committee
@@ -88,8 +97,15 @@ export const AdminBroadcastManager: React.FC<AdminBroadcastManagerProps> = ({
   onSendBroadcast,
   onClearActiveBroadcast,
   activeBroadcast,
-  onShowToast
+  onShowToast,
+  eventInfo,
+  sessions = [],
+  onSaveEventInfo,
+  onPreviewSessionReminder
 }) => {
+  const [broadcastMode, setBroadcastMode] = useState<'auto' | 'manual'>('auto');
+  const autoReminderStatus = normalizeAutoSessionReminder(eventInfo?.autoSessionReminder);
+
   // Form state
   const [title, setTitle] = useState<string>('Sesi Plenary 2 Segera Dimulai');
   const [message, setMessage] = useState<string>('Sesi Plenary Keynote akan dimulai dalam 10 menit di Grand Ballroom Lantai 1. Mohon seluruh peserta segera memasuki ruangan.');
@@ -213,7 +229,78 @@ export const AdminBroadcastManager: React.FC<AdminBroadcastManagerProps> = ({
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
-      
+
+      {/* Mode Switcher: Auto Session Reminder (H-15m WA Template) vs Manual Instant Broadcast */}
+      {eventInfo && onSaveEventInfo && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-900 border border-slate-800 p-2 rounded-2xl">
+          <button
+            type="button"
+            onClick={() => setBroadcastMode('auto')}
+            className={`px-4 py-3 rounded-xl text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+              broadcastMode === 'auto'
+                ? 'bg-emerald-950/90 border border-emerald-500/60 text-white shadow-md'
+                : 'bg-slate-950/60 border border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BellRing className={`w-5 h-5 shrink-0 ${broadcastMode === 'auto' ? 'text-[#25D366]' : 'text-slate-500'}`} />
+              <div className="min-w-0">
+                <div className="text-xs font-black truncate">
+                  Notifikasi Otomatis Sesi (H-{autoReminderStatus.minutesBefore}m)
+                </div>
+                <div className="text-[10px] opacity-80 truncate">
+                  Template gaya WhatsApp otomatis sebelum sesi mulai
+                </div>
+              </div>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-black shrink-0 ${
+                autoReminderStatus.enabled
+                  ? 'bg-[#25D366] text-slate-950'
+                  : 'bg-slate-700 text-slate-300'
+              }`}
+            >
+              {autoReminderStatus.enabled ? 'AKTIF' : 'OFF'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBroadcastMode('manual')}
+            className={`px-4 py-3 rounded-xl text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+              broadcastMode === 'manual'
+                ? 'bg-indigo-950/90 border border-indigo-500/60 text-white shadow-md'
+                : 'bg-slate-950/60 border border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Megaphone className={`w-5 h-5 shrink-0 ${broadcastMode === 'manual' ? 'text-amber-400' : 'text-slate-500'}`} />
+              <div className="min-w-0">
+                <div className="text-xs font-black truncate">
+                  Siaran Manual Instan (Broadcast)
+                </div>
+                <div className="text-[10px] opacity-80 truncate">
+                  Kirim pengumuman mendadak ke seluruh layar peserta
+                </div>
+              </div>
+            </div>
+            {activeBroadcast && (
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+            )}
+          </button>
+        </div>
+      )}
+
+      {broadcastMode === 'auto' && eventInfo && onSaveEventInfo ? (
+        <AdminAutoSessionReminderPanel
+          eventInfo={eventInfo}
+          sessions={sessions}
+          onSaveEventInfo={onSaveEventInfo}
+          onPreviewSessionReminder={onPreviewSessionReminder}
+          onShowToast={onShowToast}
+        />
+      ) : (
+        <>
       {/* Top Banner / Explainer */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-800/50 rounded-2xl p-5 text-white shadow-xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-blue-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
@@ -773,6 +860,8 @@ export const AdminBroadcastManager: React.FC<AdminBroadcastManagerProps> = ({
           </div>
         )}
       </div>
+        </>
+      )}
 
     </div>
   );

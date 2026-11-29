@@ -155,6 +155,15 @@ export interface CertificateReleaseStatus {
   workshop: boolean;
 }
 
+export interface AutoSessionReminderConfig {
+  enabled: boolean;
+  minutesBefore: number;
+  scope: 'all' | 'bookmarked';
+  sound: boolean;
+  senderName: string;
+  messageTemplate: string;
+}
+
 export interface SymposiumInfo {
   title: string;
   subtitle: string;
@@ -186,6 +195,7 @@ export interface SymposiumInfo {
   workshopMaterials?: Record<string, WorkshopMaterialPdf[]>;
   certificateTemplates?: Record<string, CertificateTemplate>;
   certificateReleaseStatus?: CertificateReleaseStatus;
+  autoSessionReminder?: AutoSessionReminderConfig;
 }
 
 export interface Participant {

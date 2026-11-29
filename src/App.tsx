@@ -44,6 +44,8 @@ import { InteractiveVenueMap } from './components/InteractiveVenueMap';
 import { SessionDetailModal } from './components/SessionDetailModal';
 import { SpeakerModal } from './components/SpeakerModal';
 import { BroadcastNotificationToast } from './components/BroadcastNotificationToast';
+import { ReminderNotificationToast } from './components/ReminderNotificationToast';
+import { useAutoSessionReminder } from './hooks/useAutoSessionReminder';
 import { AdminPageView } from './components/AdminPageView';
 import { LandingPageView } from './components/LandingPageView';
 import { AdminLoginModal } from './components/AdminLoginModal';
@@ -1598,6 +1600,16 @@ export default function App() {
     }))
   );
 
+  const {
+    activeReminder,
+    dismissReminder,
+    triggerPreviewReminder,
+  } = useAutoSessionReminder({
+    sessions: displaySessions,
+    bookmarkedIds: [],
+    eventInfo,
+  });
+
   const workshopsCount = displaySessions.filter(
     s => s.type === 'Workshop Hands-On' || s.category.includes('Workshop') || s.day.toLowerCase().includes('workshop')
   ).length;
@@ -1678,6 +1690,7 @@ export default function App() {
           isCloudSyncing={isCloudSyncing}
           unsyncedCollectionLabels={unsyncedCollections.map((k) => DIRTY_COLLECTION_LABELS[k])}
           cloudSyncError={cloudSyncError}
+          onPreviewSessionReminder={triggerPreviewReminder}
           lastCloudSyncedAt={lastCloudSyncedAt}
           onForceCloudSync={handleForceCloudSync}
           onCloudAdminSignIn={handleCloudAdminSignIn}
@@ -1891,6 +1904,14 @@ export default function App() {
               handleSelectTab(tabKey as MainTabType);
             }
           }}
+        />
+
+        {/* Automatic H-15 Minute WhatsApp-Style Session Reminder Toast */}
+        <ReminderNotificationToast
+          reminder={activeReminder}
+          eventInfo={eventInfo}
+          onClose={dismissReminder}
+          onOpenSession={(s) => handleOpenSession(s, 'abstract')}
         />
 
         {/* Admin Login Modal */}

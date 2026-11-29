@@ -76,7 +76,7 @@ service cloud.firestore {
           'customIdentityCardUrl', 'identityCardLayout', 'workshopRundownPdfs',
           'workshopMaterials', 'themeColor', 'contactEmail', 'contactPhone',
           'websiteUrl', 'enableQrAttendance', 'certificateReleaseStatus',
-          'isPublished', 'updatedAt', 'updatedBy'
+          'autoSessionReminder', 'isPublished', 'updatedAt', 'updatedBy'
         ]) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
         data.location is string && data.location.size() >= 1 && data.location.size() <= 250 &&
@@ -107,6 +107,22 @@ service cloud.firestore {
           data.certificateReleaseStatus.keys().hasOnly(['symposium', 'workshop']) &&
           (!( 'symposium' in data.certificateReleaseStatus ) || data.certificateReleaseStatus.symposium is bool) &&
           (!( 'workshop' in data.certificateReleaseStatus ) || data.certificateReleaseStatus.workshop is bool)
+        )) &&
+        (!( 'autoSessionReminder' in data ) || (
+          data.autoSessionReminder is map &&
+          data.autoSessionReminder.keys().hasOnly([
+            'enabled', 'minutesBefore', 'scope', 'sound', 'senderName', 'messageTemplate'
+          ]) &&
+          (!( 'enabled' in data.autoSessionReminder ) || data.autoSessionReminder.enabled is bool) &&
+          (!( 'minutesBefore' in data.autoSessionReminder ) || (
+            data.autoSessionReminder.minutesBefore is number &&
+            data.autoSessionReminder.minutesBefore >= 1 &&
+            data.autoSessionReminder.minutesBefore <= 120
+          )) &&
+          (!( 'scope' in data.autoSessionReminder ) || data.autoSessionReminder.scope in ['all', 'bookmarked']) &&
+          (!( 'sound' in data.autoSessionReminder ) || data.autoSessionReminder.sound is bool) &&
+          isValidOptionalString(data.autoSessionReminder, 'senderName', 120) &&
+          isValidOptionalString(data.autoSessionReminder, 'messageTemplate', 1500)
         )) &&
         isValidOptionalString(data, 'updatedBy', 128);
     }

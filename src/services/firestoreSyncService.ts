@@ -40,6 +40,7 @@ import type {
   CertificateTemplate,
 } from '../types';
 import { sortSessionsChronologically } from '../utils/sessionSorting';
+import { normalizeAutoSessionReminder } from '../utils/sessionAutoReminder';
 import {
   base64ToPdfBlob,
   getPdfMaterialLocal,
@@ -329,6 +330,7 @@ function sanitizeEventInfoPayload(info: SymposiumInfo, updatedBy?: string) {
       symposium: info.certificateReleaseStatus?.symposium !== false,
       workshop: info.certificateReleaseStatus?.workshop !== false,
     },
+    autoSessionReminder: normalizeAutoSessionReminder(info.autoSessionReminder),
     isPublished: true,
     updatedAt: serverTimestamp(),
   };

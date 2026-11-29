@@ -204,6 +204,10 @@ export const AdminEventSettings: React.FC<AdminEventSettingsProps> = ({
       ? { ...info.workshopIdentityCardTemplates }
       : {},
     certificateTemplates: info.certificateTemplates ? { ...info.certificateTemplates } : {},
+    certificateReleaseStatus: info.certificateReleaseStatus
+      ? { ...info.certificateReleaseStatus }
+      : { symposium: true, workshop: true },
+    autoSessionReminder: info.autoSessionReminder ? { ...info.autoSessionReminder } : undefined,
     workshopRundownPdfs: info.workshopRundownPdfs ? { ...info.workshopRundownPdfs } : {},
     enableQrAttendance: false
   });

@@ -44,7 +44,7 @@ import {
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { compareRundownItemsByTime, sortSessionsChronologically } from '../utils/sessionSorting';
-import { Speaker, Session, Exhibitor, Room, Participant, SymposiumInfo, BroadcastNotification, AttendanceRecord, WorkshopRundownItem, PresentationMaterial } from '../types';
+import { Speaker, Session, Exhibitor, Room, Participant, SymposiumInfo, BroadcastNotification, AttendanceRecord, WorkshopRundownItem, PresentationMaterial, AutoSessionReminderConfig } from '../types';
 import { AdminParticipantsManager } from './admin/AdminParticipantsManager';
 import { SessionImportExportModal } from './admin/SessionImportExportModal';
 import { AdminEventSettings } from './admin/AdminEventSettings';
@@ -98,6 +98,10 @@ interface AdminPageViewProps {
   onCloudAdminSignIn?: () => void;
   onCloudSignInAndSyncParticipants?: () => void;
   onOpenQRCodeModal?: () => void;
+  onPreviewSessionReminder?: (
+    session: Session,
+    overrideConfig?: Partial<AutoSessionReminderConfig>
+  ) => void;
 }
 
 // Sample doctor avatar presets for quick input convenience
@@ -142,7 +146,8 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
   onForceCloudSync,
   onCloudAdminSignIn,
   onCloudSignInAndSyncParticipants,
-  onOpenQRCodeModal
+  onOpenQRCodeModal,
+  onPreviewSessionReminder
 }) => {
   const [activeAdminTab, setActiveAdminTab] = useState<AdminTab>('analytics');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -1558,6 +1563,10 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
             onClearActiveBroadcast={onClearActiveBroadcast}
             activeBroadcast={activeBroadcast}
             onShowToast={showToast}
+            eventInfo={eventInfo}
+            sessions={sessions}
+            onSaveEventInfo={onSaveEventInfo}
+            onPreviewSessionReminder={onPreviewSessionReminder}
           />
         )}
 

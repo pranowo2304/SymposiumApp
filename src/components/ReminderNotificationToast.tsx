@@ -1,90 +1,146 @@
 import React from 'react';
-import { Bell, Clock, MapPin, X, ChevronRight, Sparkles, Volume2 } from 'lucide-react';
-import { Session } from '../types';
+import { Bell, CheckCheck, ChevronRight, Clock, MapPin, MessageCircle, X } from 'lucide-react';
+import { Session, SymposiumInfo } from '../types';
+import { ActiveSessionReminder } from '../hooks/useAutoSessionReminder';
+import { parseWhatsAppInlineSegments } from '../utils/sessionAutoReminder';
 
 interface ReminderNotificationToastProps {
-  session: Session | null;
+  reminder: ActiveSessionReminder | null;
+  eventInfo?: SymposiumInfo;
   onClose: () => void;
   onOpenSession: (session: Session) => void;
 }
 
 export const ReminderNotificationToast: React.FC<ReminderNotificationToastProps> = ({
-  session,
+  reminder,
+  eventInfo,
   onClose,
   onOpenSession,
 }) => {
-  if (!session) return null;
+  if (!reminder) return null;
+
+  const { session, message, senderName, minutesBefore, triggeredAt, isPreview } = reminder;
+  const lines = message.split('\n');
 
   return (
-    <div className="fixed bottom-20 right-3 sm:bottom-5 sm:right-5 z-50 max-w-sm w-[calc(100vw-1.5rem)] sm:w-96 bg-slate-900 text-white rounded-2xl p-4 shadow-2xl border-2 border-amber-400 animate-bounce duration-300">
-      
-      {/* Top Bar */}
-      <div className="flex items-center justify-between border-b border-slate-800 pb-2 mb-2.5">
-        <div className="flex items-center space-x-2">
-          <div className="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold shrink-0">
-            <Bell className="w-4 h-4 fill-current animate-pulse" />
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-20 right-3 sm:bottom-5 sm:right-5 z-[95] max-w-sm w-[calc(100vw-1.5rem)] sm:w-[390px] rounded-2xl overflow-hidden shadow-2xl border border-emerald-500/50 bg-[#efeae2] animate-in slide-in-from-bottom-6 fade-in duration-300"
+    >
+      {/* WhatsApp-style Top Header Bar */}
+      <div className="bg-[#075E54] text-white px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-full bg-white flex items-center justify-center overflow-hidden shrink-0 ring-2 ring-emerald-300/60">
+            {eventInfo?.logoUrl ? (
+              <img
+                src={eventInfo.logoUrl}
+                alt="Logo Event"
+                className="w-full h-full object-contain p-0.5"
+              />
+            ) : (
+              <MessageCircle className="w-5 h-5 text-[#075E54]" />
+            )}
           </div>
-          <div>
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400 block">
-              Pengingat Jadwal Saya
-            </span>
-            <span className="text-xs font-bold text-slate-200">
-              Sesi Mulai dalam 15 Menit!
-            </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-extrabold text-white truncate">
+                {senderName || 'Panitia Simposium'}
+              </span>
+              {isPreview && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black uppercase tracking-wider shrink-0">
+                  Simulasi
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-emerald-100 font-semibold">
+              <Bell className="w-3 h-3 text-emerald-300" />
+              <span>Pengingat Otomatis • {minutesBefore} menit sebelum sesi</span>
+            </div>
           </div>
         </div>
 
         <button
           onClick={onClose}
-          className="w-6 h-6 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-400 hover:text-white transition-colors"
+          aria-label="Tutup notifikasi"
+          className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors shrink-0"
         >
-          <X className="w-3.5 h-3.5" />
+          <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Session Title & Info */}
-      <div className="space-y-2">
-        <h4 className="text-xs sm:text-sm font-extrabold text-white leading-snug line-clamp-2">
-          {session.title}
-        </h4>
+      {/* WhatsApp-style Chat Bubble Body */}
+      <div className="p-3 bg-[#efeae2]">
+        <div className="bg-[#dcf8c6] text-slate-900 rounded-xl rounded-tl-xs px-3.5 py-2.5 shadow-sm border border-emerald-200/80">
+          <div className="text-xs leading-relaxed space-y-0.5 break-words">
+            {lines.map((line, lineIdx) => {
+              if (!line.trim()) {
+                return <div key={lineIdx} className="h-1.5" />;
+              }
+              const segments = parseWhatsAppInlineSegments(line);
+              return (
+                <p key={lineIdx} className="text-slate-800">
+                  {segments.map((seg, segIdx) => {
+                    if (seg.type === 'bold') {
+                      return (
+                        <strong key={segIdx} className="font-extrabold text-slate-950">
+                          {seg.value}
+                        </strong>
+                      );
+                    }
+                    if (seg.type === 'italic') {
+                      return (
+                        <em key={segIdx} className="italic text-slate-700">
+                          {seg.value}
+                        </em>
+                      );
+                    }
+                    return <React.Fragment key={segIdx}>{seg.value}</React.Fragment>;
+                  })}
+                </p>
+              );
+            })}
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-300">
-          <span className="flex items-center px-2 py-0.5 rounded bg-blue-900/80 text-blue-300 border border-blue-700/60">
-            <Clock className="w-3 h-3 mr-1 text-blue-400" />
-            {session.timeString}
-          </span>
-          <span className="flex items-center px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-            <MapPin className="w-3 h-3 mr-1 text-rose-400" />
-            {session.room}
-          </span>
+          {/* WhatsApp Timestamp & Double Check Footer inside Bubble */}
+          <div className="mt-2 pt-1.5 border-t border-emerald-600/15 flex items-center justify-between gap-2 text-[10px] text-emerald-900/75 font-semibold">
+            <div className="flex items-center gap-2 min-w-0 truncate">
+              <span className="inline-flex items-center gap-1 truncate">
+                <Clock className="w-3 h-3 text-emerald-700 shrink-0" />
+                {session.startTime}
+              </span>
+              <span className="inline-flex items-center gap-1 truncate">
+                <MapPin className="w-3 h-3 text-emerald-700 shrink-0" />
+                {session.room}
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1 shrink-0 font-bold text-emerald-800">
+              {triggeredAt}
+              <CheckCheck className="w-3.5 h-3.5 text-sky-600" />
+            </span>
+          </div>
         </div>
 
-        <div className="text-[11px] text-slate-400 italic">
-          *Persiapkan diri Anda untuk menuju ruangan tepat waktu.
+        {/* Action Buttons */}
+        <div className="mt-2.5 flex items-center justify-between gap-2">
+          <button
+            onClick={onClose}
+            className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-600 hover:text-slate-900 hover:bg-black/5 transition-colors"
+          >
+            Tutup
+          </button>
+          <button
+            onClick={() => {
+              onClose();
+              onOpenSession(session);
+            }}
+            className="px-3.5 py-1.5 bg-[#075E54] hover:bg-[#064e46] text-white rounded-lg text-xs font-extrabold transition-colors shadow-sm flex items-center gap-1"
+          >
+            <span>Lihat Detail Sesi</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
-
-      {/* Actions */}
-      <div className="mt-3 pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2">
-        <button
-          onClick={onClose}
-          className="px-3 py-1.5 text-[11px] font-bold text-slate-400 hover:text-white transition-colors"
-        >
-          Nanti Dulu
-        </button>
-
-        <button
-          onClick={() => {
-            onClose();
-            onOpenSession(session);
-          }}
-          className="px-3 py-1.5 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-lg text-xs font-black transition-all shadow-md flex items-center space-x-1"
-        >
-          <span>Buka Detail Sesi</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
     </div>
   );
 };

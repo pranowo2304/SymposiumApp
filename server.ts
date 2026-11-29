@@ -5,6 +5,7 @@ import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { buildDynamicManifest, generateEventIconPng } from './api/_pwaHelper.js';
+import { handlePdfProxyRequest } from './api/_pdfProxyHelper.js';
 
 dotenv.config();
 
@@ -84,6 +85,39 @@ app.get('/apple-touch-icon.png', async (_req: Request, res: Response) => {
     console.error('Failed to generate Apple Touch Icon:', error);
     res.status(500).send('Failed to generate icon');
   }
+});
+
+// Secure External PDF Proxy endpoint (supports HTTP Range streaming for large Google Drive & hosting PDFs)
+app.all('/api/pdf-proxy', async (req: Request, res: Response) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+  const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+
+  await handlePdfProxyRequest({
+    rawUrl,
+    method: req.method || 'GET',
+    rangeHeader,
+    isServerless: false,
+    res: {
+      status: (code: number) => {
+        res.status(code);
+        return {
+          status: () => {
+            throw new Error('Nested status call');
+          },
+          setHeader: (n, v) => res.setHeader(n, v),
+          json: (b) => res.json(b),
+          send: (b) => res.send(b),
+          end: () => res.end(),
+        };
+      },
+      setHeader: (n, v) => res.setHeader(n, v),
+      json: (b) => res.json(b),
+      send: (b) => res.send(b),
+      end: () => res.end(),
+      isExpressWritable: true,
+      expressRes: res,
+    },
+  });
 });
 
 // AI PDF Schedule extraction endpoint

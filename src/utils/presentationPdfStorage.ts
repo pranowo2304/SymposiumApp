@@ -155,15 +155,44 @@ export async function deletePdfMaterialLocal(materialId: string): Promise<void> 
 
 export function buildExternalPdfUrls(url: string): { previewUrl: string; downloadUrl: string } {
   const trimmed = url.trim();
-  // Convert Google Drive sharing link to embeddable preview and direct download when possible
-  const driveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
-  if (driveMatch && driveMatch[1]) {
-    const fileId = driveMatch[1];
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return { previewUrl: '', downloadUrl: '' };
+  }
+  // Convert Google Drive sharing link (/file/d/<ID>, /open?id=<ID>, /uc?id=<ID>) to embeddable preview and direct download
+  const drivePathMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  let driveFileId = drivePathMatch?.[1] || '';
+
+  if (!driveFileId) {
+    try {
+      const parsed = new URL(trimmed);
+      const host = parsed.hostname.toLowerCase();
+      if (host === 'drive.google.com' || host === 'drive.usercontent.google.com') {
+        const idParam = parsed.searchParams.get('id');
+        if (idParam && /^[a-zA-Z0-9_-]{10,120}$/.test(idParam)) {
+          driveFileId = idParam;
+        }
+      }
+      if (host === 'www.dropbox.com' || host === 'dropbox.com') {
+        const dlUrl = new URL(trimmed);
+        dlUrl.searchParams.delete('dl');
+        dlUrl.searchParams.set('raw', '1');
+        return {
+          previewUrl: dlUrl.toString(),
+          downloadUrl: dlUrl.toString(),
+        };
+      }
+    } catch {
+      // Keep original URL if unparseable
+    }
+  }
+
+  if (driveFileId) {
     return {
-      previewUrl: `https://drive.google.com/file/d/${fileId}/preview`,
-      downloadUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
+      previewUrl: `https://drive.google.com/file/d/${driveFileId}/preview`,
+      downloadUrl: `https://drive.usercontent.google.com/download?id=${driveFileId}&export=download&confirm=t`,
     };
   }
+
   return {
     previewUrl: trimmed,
     downloadUrl: trimmed,

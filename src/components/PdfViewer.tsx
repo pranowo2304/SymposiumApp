@@ -197,6 +197,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   const [isBrowserFullscreen, setIsBrowserFullscreen] = useState<boolean>(false);
   const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [externalFallbackNote, setExternalFallbackNote] = useState<string | null>(null);
 
   const isFullscreenActive = isBrowserFullscreen || isExpanded;
 
@@ -300,7 +301,10 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
     return () => window.removeEventListener('resize', updateWidth);
   }, [isFullscreenActive, renderMode, layoutMode]);
 
-  // Load PDF document via PDF.js from the stored Blob / Blob URL
+  // Load PDF document via PDF.js from stored Blob / Blob URL OR streamed external URL via /api/pdf-proxy
+  const externalSourceUrl = externalDownloadUrl || externalPreviewUrl || '';
+  const hasExternalSource = Boolean(!blob && !blobUrl && externalSourceUrl);
+
   useEffect(() => {
     let cancelled = false;
     let loadedDoc: pdfjsLib.PDFDocumentProxy | null = null;
@@ -310,29 +314,40 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
     setNumPages(0);
     setCurrentPage(1);
     setParseError(null);
+    setExternalFallbackNote(null);
+    setRenderMode('canvas');
 
-    if (!blob && !blobUrl) {
+    if (!blob && !blobUrl && !externalSourceUrl) {
       return () => {};
     }
 
     const loadDocument = async () => {
       setIsParsingPdf(true);
       try {
-        let buffer: ArrayBuffer;
-        if (blob) {
-          buffer = await blob.arrayBuffer();
-        } else if (blobUrl) {
-          const response = await fetch(blobUrl);
-          buffer = await response.arrayBuffer();
+        if (blob || blobUrl) {
+          let buffer: ArrayBuffer;
+          if (blob) {
+            buffer = await blob.arrayBuffer();
+          } else {
+            const response = await fetch(blobUrl!);
+            buffer = await response.arrayBuffer();
+          }
+          if (cancelled) return;
+
+          loadingTask = pdfjsLib.getDocument({
+            data: new Uint8Array(buffer),
+          });
         } else {
-          return;
+          // Stream external PDF via secure server-side proxy (supports HTTP Range chunks for large Google Drive & hosting PDFs)
+          const proxyUrl = `/api/pdf-proxy?url=${encodeURIComponent(externalSourceUrl)}`;
+          loadingTask = pdfjsLib.getDocument({
+            url: proxyUrl,
+            rangeChunkSize: 524288,
+            disableAutoFetch: true,
+            disableStream: false,
+          });
         }
 
-        if (cancelled) return;
-
-        loadingTask = pdfjsLib.getDocument({
-          data: new Uint8Array(buffer),
-        });
         const doc = await loadingTask.promise;
         if (cancelled) {
           await doc.cleanup();
@@ -343,11 +358,19 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
         setNumPages(doc.numPages);
       } catch (err: any) {
         if (!cancelled) {
-          console.error('PDF.js load error:', err);
-          setParseError(
-            err?.message ||
-              'Gagal membaca isi dokumen PDF. Gunakan tombol Mode Browser atau Unduh PDF.'
-          );
+          if (hasExternalSource && externalPreviewUrl) {
+            // Gracefully fall back to external iframe embed when URL is not a direct public PDF
+            setRenderMode('iframe');
+            setExternalFallbackNote(
+              'Pratinjau langsung tidak tersedia untuk tautan ini (kemungkinan file berukuran sangat besar, bukan format PDF langsung, atau akses berbagi Google Drive belum disetel ke Publik). Gunakan tombol Buka / Unduh di kanan atas untuk membuka file secara penuh.'
+            );
+          } else {
+            console.error('PDF.js load error:', err);
+            setParseError(
+              err?.message ||
+                'Gagal membaca isi dokumen PDF. Gunakan tombol Mode Browser atau Unduh PDF.'
+            );
+          }
         }
       } finally {
         if (!cancelled) {
@@ -367,9 +390,11 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
         loadingTask.destroy().catch(() => {});
       }
     };
-  }, [blob, blobUrl]);
+  }, [blob, blobUrl, externalSourceUrl, externalPreviewUrl, hasExternalSource]);
 
   const isExternalOnly = Boolean(externalPreviewUrl && !blob && !blobUrl);
+  const canUseCanvasViewer = Boolean(pdfDoc && numPages > 0);
+  const iframeSrc = blobUrl || externalPreviewUrl || '';
   const downloadHref = blobUrl || externalDownloadUrl || externalPreviewUrl || '';
   const combinedError = error || parseError;
 
@@ -391,7 +416,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
           <span className="font-bold truncate max-w-[160px] sm:max-w-[240px]" title={title}>
             {title}
           </span>
-          {numPages > 0 && !isExternalOnly && renderMode === 'canvas' && (
+          {canUseCanvasViewer && renderMode === 'canvas' && (
             <span className="px-2 py-0.5 rounded-full bg-white/10 text-amber-300 text-[10px] font-black shrink-0">
               {layoutMode === 'single' ? `${currentPage} / ${numPages}` : `${numPages} Halaman`}
             </span>
@@ -400,7 +425,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Canvas Viewer Controls */}
-          {!isExternalOnly && renderMode === 'canvas' && numPages > 0 && (
+          {canUseCanvasViewer && renderMode === 'canvas' && (
             <>
               {/* Scroll vs Single Slide Toggle */}
               {numPages > 1 && (
@@ -493,8 +518,8 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
             </>
           )}
 
-          {/* Switch between Embedded Slide Viewer and Native Blob URL Browser Iframe */}
-          {blobUrl && (
+          {/* Switch between Embedded Slide Viewer and Native/External Iframe */}
+          {canUseCanvasViewer && iframeSrc && (
             <button
               type="button"
               onClick={() =>
@@ -503,7 +528,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
               className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-slate-200 flex items-center gap-1 cursor-pointer"
               title={
                 renderMode === 'canvas'
-                  ? 'Beralih ke tampilan iframe PDF native browser'
+                  ? 'Beralih ke tampilan iframe embed asli'
                   : 'Kembali ke tampilan Slide Viewer terintegrasi'
               }
             >
@@ -596,16 +621,16 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
               </button>
             )}
           </div>
-        ) : isExternalOnly && externalPreviewUrl ? (
-          <iframe
-            src={externalPreviewUrl}
-            title={title}
-            className="w-full h-full min-h-[320px] rounded-lg bg-white border border-slate-200"
-          />
-        ) : renderMode === 'iframe' && blobUrl ? (
+        ) : renderMode === 'iframe' && iframeSrc ? (
           <div className="w-full h-full flex flex-col gap-2">
+            {externalFallbackNote && (
+              <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>{externalFallbackNote}</span>
+              </div>
+            )}
             <iframe
-              src={blobUrl}
+              src={iframeSrc}
               title={title}
               className="w-full flex-1 min-h-[320px] rounded-lg bg-white border border-slate-200"
             />

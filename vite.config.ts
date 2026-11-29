@@ -5,8 +5,8 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
-  // Default to '/' on Vercel, './' for AI Studio & generic static hosting, or explicit repo base path (e.g. '/SymposiumApp/') on GitHub Pages
-  const basePath = process.env.VITE_BASE_PATH || (process.env.VERCEL ? '/' : './');
+  // Default to '/' on AI Studio & Vercel, or explicit repo base path (e.g. '/SymposiumApp/') on GitHub Pages
+  const basePath = process.env.VITE_BASE_PATH || '/';
 
   return {
     base: basePath,
@@ -28,6 +28,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: [
           'apple-touch-icon.png',
+          'icon.svg',
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
@@ -35,7 +36,7 @@ export default defineConfig(() => {
         manifest: {
           id: basePath,
           name: 'MUNAS 5 ADHPHKI 2026',
-          short_name: 'MUNAS 5 ADHPHKI 2026',
+          short_name: 'ADHPHKI 2026',
           description:
             'Aplikasi Mobile Resmi Konferensi Ilmiah Veteriner Nasional Hewan Kecil IV & Musyawarah Nasional V ADHPHKI 2026',
           theme_color: '#065f46',
@@ -46,19 +47,19 @@ export default defineConfig(() => {
           start_url: basePath,
           icons: [
             {
-              src: 'pwa-192x192.png',
+              src: `${basePath}pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: 'pwa-512x512.png',
+              src: `${basePath}pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: 'pwa-maskable-512x512.png',
+              src: `${basePath}pwa-maskable-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

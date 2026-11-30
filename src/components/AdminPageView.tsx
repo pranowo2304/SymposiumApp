@@ -422,7 +422,7 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
           clinicalUpdates: [...session.abstract.clinicalUpdates],
           conclusion: session.abstract.conclusion
         },
-        keyTakeaways: session.keyTakeaways ? [...session.keyTakeaways] : [],
+        keyTakeaways: [],
         capacity: session.capacity || (targetType === 'workshop' ? 60 : 250),
         rundown: session.rundown && session.rundown.length > 0 ? session.rundown.map(r => ({ ...r })) : [],
         presentationMaterials: session.presentationMaterials ? [...session.presentationMaterials] : []
@@ -460,7 +460,7 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
           ],
           conclusion: 'Peserta diharapkan mampu menerapkan keterampilan praktis secara mandiri pada fasilitas klinik hewan.'
         },
-        keyTakeaways: ['Evidence-Based Protocol', 'Hands-On Skill Certification', 'Direct Expert Guidance'],
+        keyTakeaways: [],
         capacity: isWs ? 60 : 350,
         rundown: [],
         presentationMaterials: []
@@ -556,6 +556,7 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
       id: editingSessionId || draftSessionId || `session-${Date.now()}`,
       timeString: fullTimeString,
       floor: resolvedFloor,
+      keyTakeaways: [],
       rundown: cleanedRundown.length > 0 ? cleanedRundown : undefined,
       presentationMaterials:
         sessionForm.presentationMaterials && sessionForm.presentationMaterials.length > 0

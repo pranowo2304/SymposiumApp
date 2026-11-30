@@ -362,6 +362,24 @@ export default function App() {
     }
   });
 
+  const stripSessionKeyTakeaways = (list: Session[]) => {
+    let updatedCount = 0;
+    const cleaned = list.map((session) => {
+      if (Array.isArray(session.keyTakeaways) && session.keyTakeaways.length > 0) {
+        updatedCount += 1;
+        return { ...session, keyTakeaways: [] };
+      }
+      return session;
+    });
+    return {
+      sessions: cleaned,
+      changed: updatedCount > 0,
+      updatedCount,
+    };
+  };
+
+  const pendingClearKeyTakeawaysSyncRef = useRef<boolean>(false);
+
   const [sessions, setSessions] = useState<Session[]>(() => {
     try {
       const saved = localStorage.getItem('simposium_sessions_custom');
@@ -384,7 +402,9 @@ export default function App() {
               const defaultWorkshops = SESSIONS_DATA.filter(
                 (s: Session) => s.type === 'Workshop Hands-On' || s.category.includes('Workshop') || s.day.includes('Workshop')
               );
-              const merged = sortSessionsChronologically([...defaultWorkshops, ...nonWorkshops]);
+              const merged = stripSessionKeyTakeaways(
+                sortSessionsChronologically([...defaultWorkshops, ...nonWorkshops])
+              ).sessions;
               try {
                 localStorage.setItem('simposium_sessions_custom', JSON.stringify(merged));
               } catch (e) {
@@ -393,7 +413,15 @@ export default function App() {
               return merged;
             }
 
-            return sortSessionsChronologically(parsed);
+            const cleanedLocal = stripSessionKeyTakeaways(sortSessionsChronologically(parsed));
+            if (cleanedLocal.changed) {
+              try {
+                localStorage.setItem('simposium_sessions_custom', JSON.stringify(cleanedLocal.sessions));
+              } catch (e) {
+                console.error(e);
+              }
+            }
+            return cleanedLocal.sessions;
           }
         }
       }
@@ -629,7 +657,7 @@ export default function App() {
   };
 
   const handleSaveSessions = (newSessions: Session[]) => {
-    const sortedSessions = sortSessionsChronologically(newSessions);
+    const sortedSessions = stripSessionKeyTakeaways(sortSessionsChronologically(newSessions)).sessions;
     setSessions(sortedSessions);
     try {
       localStorage.setItem('simposium_sessions_custom', JSON.stringify(sortedSessions));
@@ -1059,10 +1087,13 @@ export default function App() {
         if (isDirtyLocal('sessions') || inFlightCloudSyncRef.current.sessions > 0) {
           return;
         }
-        const sortedCloudSessions = sortSessionsChronologically(cloudSessions);
-        setSessions(sortedCloudSessions);
+        const cleanedCloud = stripSessionKeyTakeaways(sortSessionsChronologically(cloudSessions));
+        if (cleanedCloud.changed) {
+          pendingClearKeyTakeawaysSyncRef.current = true;
+        }
+        setSessions(cleanedCloud.sessions);
         try {
-          localStorage.setItem('simposium_sessions_custom', JSON.stringify(sortedCloudSessions));
+          localStorage.setItem('simposium_sessions_custom', JSON.stringify(cleanedCloud.sessions));
         } catch {}
       },
       onSpeakers: (cloudSpeakers) => {
@@ -1288,6 +1319,21 @@ export default function App() {
   }, [authReady, firebaseUser?.uid, firebaseUser?.email, isCloudAdmin]);
 
   const pendingLocalRoomAttendancePushRef = useRef<boolean>(false);
+
+  // 3.4. Auto-sync cleared Key Takeaways (Poin Penting) back to Cloud Firestore when admin is signed in
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isCloudAdmin) return;
+    if (!pendingClearKeyTakeawaysSyncRef.current) return;
+    if (isCloudWriteQuotaExhausted() || inFlightCloudSyncRef.current.sessions > 0) return;
+
+    pendingClearKeyTakeawaysSyncRef.current = false;
+    const cleanedSessions = stripSessionKeyTakeaways(latestCatalogRef.current.sessions).sessions;
+    runTrackedCatalogSync(
+      'sessions',
+      () => syncSessionsToFirestore(cleanedSessions),
+      'Poin penting dikosongkan di lokal, namun gagal sinkron ke Cloud Database.'
+    );
+  }, [authReady, firebaseUser?.uid, isCloudAdmin, sessions]);
 
   // 3.5. Admin Real-time Room Attendance Subscription
   useEffect(() => {

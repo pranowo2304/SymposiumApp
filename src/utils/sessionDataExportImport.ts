@@ -140,10 +140,7 @@ export function generateSessionsCSVTemplate(filter: 'all' | 'symposium' | 'works
         ],
         conclusion: 'Perencanaan biopsi yang tepat mencegah re-eksisi dan meningkatkan keberhasilan operasi.'
       },
-      keyTakeaways: [
-        'FNA wajib sebelum eksisi massa kulit',
-        'Tandai batas tumor sebelum anestesi'
-      ],
+      keyTakeaways: [],
       rundown: [
         { id: 'rd-1', startTime: '08:30', endTime: '09:15', activity: 'Pemaparan Teori & Studi Kasus Sitologi Massa Kulit', pic: 'Prof. Dr. Kelvinesen' },
         { id: 'rd-2', startTime: '09:15', endTime: '10:00', activity: 'Hands-On Wet Lab: Teknik Biopsi Punch, Wedge & Pemetaan Margin', pic: 'Tim Instruktur Versus' }
@@ -184,10 +181,7 @@ export function generateSessionsCSVTemplate(filter: 'all' | 'symposium' | 'works
         ],
         conclusion: 'Kepatuhan teknik aseptik menekan risiko infeksi luka operasi (SSI) secara signifikan.'
       },
-      keyTakeaways: [
-        'Persiapan area insisi minimal 3x lebar margin',
-        'Sterilitas instrumen dan draping wajib terjaga'
-      ],
+      keyTakeaways: [],
       rundown: [
         { id: 'rd-3', startTime: '09:00', endTime: '09:45', activity: 'Materi Persiapan Pasien & Aseptik Bedah', pic: 'drh. Rina Kusumawati, M.Vet' },
         { id: 'rd-4', startTime: '09:45', endTime: '10:30', activity: 'Praktik Gowning, Gloving & Draping Pasien', pic: 'Tim Instruktur Vet Nurse' }
@@ -231,10 +225,7 @@ export function generateSessionsCSVTemplate(filter: 'all' | 'symposium' | 'works
         ],
         conclusion: 'Pendekatan bedah agresif pada tumor mamaria kucing memberikan angka bebas penyakit (DFS) terbaik.'
       },
-      keyTakeaways: [
-        'Chain mastectomy direkomendasikan untuk tumor mamaria kucing',
-        'Staging TNM dan histopatologi limfonodus wajib dilakukan'
-      ]
+      keyTakeaways: [],
     },
     {
       id: 'sym-sample-2',
@@ -271,10 +262,7 @@ export function generateSessionsCSVTemplate(filter: 'all' | 'symposium' | 'works
         ],
         conclusion: 'Pemahaman vaskularisasi kulit memastikan viabilitas flap pada defek onkologi ekstrem.'
       },
-      keyTakeaways: [
-        'Jaga arteri dan vena kutaneus direk saat diseksi flap',
-        'Hindari tegangan berlebih pada garis jahitan utama'
-      ]
+      keyTakeaways: [],
     }
   ];
 

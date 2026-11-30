@@ -397,11 +397,7 @@ export function sanitizeExtractedSessions(
           ? String(rawAbstract?.conclusion || rawAbstract?.kesimpulan || '').trim()
           : '';
 
-      const keyTakeaways = Array.isArray(s.keyTakeaways)
-        ? s.keyTakeaways.map((item: any) => String(item || '').trim()).filter(Boolean)
-        : Array.isArray(s.takeaways)
-          ? s.takeaways.map((item: any) => String(item || '').trim()).filter(Boolean)
-          : [];
+      const keyTakeaways: string[] = [];
 
       return {
         id: s.id || `session-ai-${batchTimestamp}-${index + 1}`,

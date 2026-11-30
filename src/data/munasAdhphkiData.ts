@@ -155,7 +155,7 @@ export const MUNAS_SPEAKERS: Record<string, Speaker> = {
   }
 };
 
-export const MUNAS_SESSIONS: Session[] = [
+const RAW_MUNAS_SESSIONS: Session[] = [
   // ============================================================
   // PRE-CONGRESS WORKSHOP: SABTU, 28 NOVEMBER 2026
   // TRACK 1: WORKSHOP VERSUS - MASS HUNT (ANTAREJA ROOM, 08:00 - 17:00 WIB)
@@ -1244,3 +1244,8 @@ export const MUNAS_SESSIONS: Session[] = [
     }
   }
 ];
+
+export const MUNAS_SESSIONS: Session[] = RAW_MUNAS_SESSIONS.map((session) => ({
+  ...session,
+  keyTakeaways: [],
+}));

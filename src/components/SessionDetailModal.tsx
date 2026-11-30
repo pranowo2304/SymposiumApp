@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Ticket,
   RefreshCw,
+  Loader2,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
@@ -39,6 +40,8 @@ import {
 import { fetchPdfMaterialBlobFromFirestore } from '../services/firestoreSyncService';
 import { evaluateSessionMaterialAccess } from '../utils/materialAccess';
 import { extractParticipantIdRegistrant } from '../data/participantData';
+import { SYMPOSIUM_INFO } from '../data/symposiumData';
+import { downloadWatermarkedPdf } from '../utils/pdfWatermark';
 import { PdfViewer } from './PdfViewer';
 
 export type SessionDetailTab = 'abstract' | 'materials' | 'speakers';
@@ -79,7 +82,9 @@ export const SessionDetailModal: React.FC<SessionDetailModalProps> = ({
   } | null>(null);
   const [isLoadingPdf, setIsLoadingPdf] = useState<boolean>(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [isDownloadingMaterial, setIsDownloadingMaterial] = useState<boolean>(false);
 
+  const eventWatermarkTitle = (eventInfo?.title || SYMPOSIUM_INFO.title || '').trim();
   const palette = getThemePalette(eventInfo);
   const uploadedMaterials: PresentationMaterial[] = session?.presentationMaterials || [];
   const directPdfUrl = typeof session?.pdfUrl === 'string' ? session.pdfUrl.trim() : '';
@@ -271,6 +276,33 @@ ${takeawaysList}
   const activeParticipantCode = currentUser
     ? extractParticipantIdRegistrant(currentUser) || currentUser.badgeId
     : '';
+
+  const handleDownloadActiveMaterial = async () => {
+    if (
+      !activeMaterial ||
+      !materialAccess.allowed ||
+      activeMaterial.allowDownload === false ||
+      !activeDownloadUrl ||
+      isDownloadingMaterial
+    ) {
+      return;
+    }
+    setIsDownloadingMaterial(true);
+    try {
+      await downloadWatermarkedPdf({
+        blob: pdfBlob,
+        blobUrl: blobPreviewUrl,
+        externalUrl: externalUrls?.downloadUrl || activeMaterial.externalUrl || null,
+        fileName: activeMaterial.fileName || `${activeMaterial.title || 'materi'}.pdf`,
+        watermarkText: eventWatermarkTitle,
+      });
+    } catch (err: any) {
+      console.error('Failed downloading watermarked session material PDF:', err);
+      setPdfError(err?.message || 'Gagal mengunduh file materi PDF.');
+    } finally {
+      setIsDownloadingMaterial(false);
+    }
+  };
 
   return (
     <motion.div
@@ -773,6 +805,7 @@ ${takeawaysList}
                         isLoading={isLoadingPdf}
                         error={pdfError}
                         allowDownload={activeMaterial.allowDownload !== false}
+                        watermarkText={eventWatermarkTitle}
                       />
 
                       {activeMaterial.allowDownload === false ? (
@@ -791,26 +824,27 @@ ${takeawaysList}
                               File: <strong className="text-slate-700">{activeMaterial.title || activeMaterial.fileName}</strong>
                               {activeMaterial.speakerName ? ` • ${activeMaterial.speakerName}` : ''}
                             </span>
-                            {activeMaterial.externalUrl ? (
-                              <a
-                                href={activeDownloadUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors"
-                              >
+                            <button
+                              type="button"
+                              disabled={isDownloadingMaterial}
+                              onClick={handleDownloadActiveMaterial}
+                              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-65 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                            >
+                              {isDownloadingMaterial ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : activeMaterial.externalUrl ? (
                                 <ExternalLink className="w-3.5 h-3.5" />
-                                <span>Buka / Unduh PDF</span>
-                              </a>
-                            ) : (
-                              <a
-                                href={activeDownloadUrl}
-                                download={activeMaterial.fileName}
-                                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors"
-                              >
+                              ) : (
                                 <Download className="w-3.5 h-3.5" />
-                                <span>Unduh File PDF</span>
-                              </a>
-                            )}
+                              )}
+                              <span>
+                                {isDownloadingMaterial
+                                  ? 'Menyiapkan PDF...'
+                                  : activeMaterial.externalUrl
+                                  ? 'Buka / Unduh PDF'
+                                  : 'Unduh File PDF'}
+                              </span>
+                            </button>
                           </div>
                         )
                       )}

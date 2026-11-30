@@ -165,6 +165,25 @@ export const AdminPresentationMaterialsEditor: React.FC<
     }
   };
 
+  const effectiveAllowDownload =
+    materials.length > 0
+      ? materials.some((m) => m.allowDownload !== false)
+      : allowDownloadDraft;
+
+  const handleToggleAllAllowDownload = () => {
+    const nextAllow = !effectiveAllowDownload;
+    setAllowDownloadDraft(nextAllow);
+    if (materials.length > 0) {
+      const nextList = materials.map((m) => ({ ...m, allowDownload: nextAllow }));
+      onMaterialsChange(nextList);
+      onNotify?.(
+        nextAllow
+          ? `Unduhan diaktifkan untuk semua (${nextList.length}) materi sesi ini.`
+          : `Semua (${nextList.length}) materi sesi ini diatur ke mode Hanya Baca (tidak bisa diunduh).`
+      );
+    }
+  };
+
   const handleToggleAllowDownload = (mat: PresentationMaterial) => {
     const nextAllow = mat.allowDownload === false;
     const nextList = materials.map((m) =>
@@ -269,10 +288,10 @@ export const AdminPresentationMaterialsEditor: React.FC<
         </div>
       </div>
 
-      {/* Download permission toggle for newly uploaded/linked material */}
+      {/* Download permission toggle (applies immediately to all existing & newly uploaded materials) */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-800">
         <div className="flex items-center gap-2 text-xs">
-          {allowDownloadDraft ? (
+          {effectiveAllowDownload ? (
             <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           ) : (
             <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -281,22 +300,22 @@ export const AdminPresentationMaterialsEditor: React.FC<
             Izin Unduh Peserta:
           </span>
           <span className="text-[11px] text-slate-400">
-            {allowDownloadDraft
+            {effectiveAllowDownload
               ? 'Peserta dapat membaca & mengunduh file PDF'
-              : 'Hanya Baca — tombol unduh disembunyikan dari peserta'}
+              : 'Hanya Baca — semua tombol unduh disembunyikan dari peserta'}
           </span>
         </div>
 
         <button
           type="button"
-          onClick={() => setAllowDownloadDraft((prev) => !prev)}
+          onClick={handleToggleAllAllowDownload}
           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
-            allowDownloadDraft
+            effectiveAllowDownload
               ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30'
               : 'bg-amber-500/20 border-amber-500/40 text-amber-300 hover:bg-amber-500/30'
           }`}
         >
-          {allowDownloadDraft ? (
+          {effectiveAllowDownload ? (
             <>
               <Download className="w-3 h-3" />
               <span>Bisa Diunduh</span>
@@ -461,12 +480,12 @@ export const AdminPresentationMaterialsEditor: React.FC<
                     {mat.allowDownload === false ? (
                       <>
                         <Lock className="w-3 h-3" />
-                        <span className="hidden sm:inline">Hanya Baca</span>
+                        <span>Hanya Baca</span>
                       </>
                     ) : (
                       <>
                         <Download className="w-3 h-3" />
-                        <span className="hidden sm:inline">Bisa Diunduh</span>
+                        <span>Bisa Diunduh</span>
                       </>
                     )}
                   </button>

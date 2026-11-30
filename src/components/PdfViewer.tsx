@@ -19,6 +19,7 @@ import {
   FileText,
   Lock,
 } from 'lucide-react';
+import { downloadWatermarkedPdf } from '../utils/pdfWatermark';
 
 // Configure bundled local PDF.js worker (works offline, in AI Studio iframe, and on Vercel)
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -160,18 +161,27 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       ) : (
         <div
           className={`p-1.5 sm:p-2 w-full flex justify-center overflow-x-auto bg-slate-50/40 ${
-            !allowDownload ? 'select-none' : ''
+            !allowDownload ? 'select-none [-webkit-touch-callout:none]' : ''
           }`}
           onContextMenu={(e) => {
+            if (!allowDownload) e.preventDefault();
+          }}
+          onDragStart={(e) => {
             if (!allowDownload) e.preventDefault();
           }}
         >
           <canvas
             ref={canvasRef}
+            draggable={allowDownload}
             onContextMenu={(e) => {
               if (!allowDownload) e.preventDefault();
             }}
-            className="block max-w-full rounded-xs bg-white"
+            onDragStart={(e) => {
+              if (!allowDownload) e.preventDefault();
+            }}
+            className={`block max-w-full rounded-xs bg-white ${
+              !allowDownload ? 'select-none [-webkit-touch-callout:none]' : ''
+            }`}
           />
         </div>
       )}
@@ -189,6 +199,7 @@ interface PdfViewerProps {
   isLoading?: boolean;
   error?: string | null;
   allowDownload?: boolean;
+  watermarkText?: string;
 }
 
 export const PdfViewer: React.FC<PdfViewerProps> = ({
@@ -201,6 +212,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   isLoading = false,
   error = null,
   allowDownload = true,
+  watermarkText,
 }) => {
   const viewerRootRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -216,6 +228,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [externalFallbackNote, setExternalFallbackNote] = useState<string | null>(null);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState<boolean>(false);
 
   const isFullscreenActive = isBrowserFullscreen || isExpanded;
 
@@ -235,6 +248,12 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       if (e.key === 'Escape' && isExpanded && !isBrowserFullscreen) {
         setIsExpanded(false);
       }
+      if (!allowDownload && (e.ctrlKey || e.metaKey)) {
+        const k = e.key.toLowerCase();
+        if (k === 's' || k === 'p') {
+          e.preventDefault();
+        }
+      }
     };
 
     document.addEventListener('fullscreenchange', handleFullscreenChange);
@@ -245,7 +264,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isExpanded, isBrowserFullscreen]);
+  }, [isExpanded, isBrowserFullscreen, allowDownload]);
 
   const handleToggleFullscreen = async () => {
     const el = viewerRootRef.current as
@@ -443,6 +462,24 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   const downloadHref = allowDownload ? blobUrl || externalDownloadUrl || externalPreviewUrl || '' : '';
   const combinedError = error || parseError;
 
+  const handleDownloadPdf = async () => {
+    if (!allowDownload || !downloadHref || isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    try {
+      await downloadWatermarkedPdf({
+        blob,
+        blobUrl,
+        externalUrl: externalDownloadUrl || externalPreviewUrl || null,
+        fileName: fileName || `${title || 'materi'}.pdf`,
+        watermarkText,
+      });
+    } catch (err) {
+      console.error('Failed to download watermarked PDF:', err);
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
   const viewerBody = (
     <div
       ref={viewerRootRef}
@@ -620,27 +657,34 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
               <span>Hanya Baca</span>
             </span>
           ) : (
-            downloadHref &&
-            (isExternalOnly ? (
-              <a
-                href={downloadHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[11px] flex items-center gap-1 transition-colors"
+            downloadHref && (
+              <button
+                type="button"
+                disabled={isDownloadingPdf}
+                onClick={handleDownloadPdf}
+                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-65 text-white font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
+                title={
+                  watermarkText
+                    ? `Unduh PDF dengan watermark "${watermarkText}"`
+                    : 'Unduh file PDF'
+                }
               >
-                <ExternalLink className="w-3 h-3" />
-                <span>Buka / Unduh</span>
-              </a>
-            ) : (
-              <a
-                href={downloadHref}
-                download={fileName}
-                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[11px] flex items-center gap-1 transition-colors"
-              >
-                <Download className="w-3 h-3" />
-                <span>Unduh</span>
-              </a>
-            ))
+                {isDownloadingPdf ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : isExternalOnly ? (
+                  <ExternalLink className="w-3 h-3" />
+                ) : (
+                  <Download className="w-3 h-3" />
+                )}
+                <span>
+                  {isDownloadingPdf
+                    ? 'Menyiapkan...'
+                    : isExternalOnly
+                    ? 'Buka / Unduh'
+                    : 'Unduh'}
+                </span>
+              </button>
+            )
           )}
         </div>
       </div>
@@ -683,11 +727,21 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                 <span>{externalFallbackNote}</span>
               </div>
             )}
-            <iframe
-              src={iframeSrc}
-              title={title}
-              className="w-full flex-1 min-h-[320px] rounded-lg bg-white border border-slate-200"
-            />
+            <div className="relative w-full flex-1 min-h-[320px]">
+              <iframe
+                src={iframeSrc}
+                title={title}
+                sandbox={!allowDownload ? 'allow-scripts allow-same-origin' : undefined}
+                className="w-full h-full min-h-[320px] rounded-lg bg-white border border-slate-200"
+              />
+              {!allowDownload && (
+                <div
+                  className="absolute top-0 right-0 w-16 h-16 z-20"
+                  title="Mode Hanya Baca aktif — pop-out & unduh dinonaktifkan"
+                  onContextMenu={(e) => e.preventDefault()}
+                />
+              )}
+            </div>
           </div>
         ) : pdfDoc && numPages > 0 ? (
           layoutMode === 'single' ? (

@@ -456,6 +456,30 @@ export const AdminWorkshopMaterialsUploader: React.FC<AdminWorkshopMaterialsUplo
     }
   };
 
+  const handleToggleSlotAllAllowDownload = (slot: WorkshopCardSlot, currentAllow: boolean) => {
+    const nextAllow = !currentAllow;
+    setAllowDownloadDrafts((prev) => ({
+      ...prev,
+      [slot.workshopKey]: nextAllow,
+    }));
+    const currentList = materialsMap[slot.workshopKey] || [];
+    if (currentList.length > 0) {
+      const nextList = currentList.map((m) => ({ ...m, allowDownload: nextAllow }));
+      persistMaterialsMap({
+        ...materialsMap,
+        [slot.workshopKey]: nextList,
+      });
+      if (previewMaterial && previewMaterial.workshopKey === slot.workshopKey) {
+        setPreviewMaterial({ ...previewMaterial, allowDownload: nextAllow });
+      }
+      onShowToast(
+        nextAllow
+          ? `Unduhan diaktifkan untuk semua (${nextList.length}) materi "${slot.shortLabel}".`
+          : `Semua (${nextList.length}) materi "${slot.shortLabel}" diatur ke mode Hanya Baca (tidak bisa diunduh).`
+      );
+    }
+  };
+
   const handleToggleAllowDownload = (slot: WorkshopCardSlot, item: WorkshopMaterialPdf) => {
     const nextAllow = item.allowDownload === false;
     const currentList = materialsMap[slot.workshopKey] || [];
@@ -676,43 +700,46 @@ export const AdminWorkshopMaterialsUploader: React.FC<AdminWorkshopMaterialsUplo
                     />
                   </div>
 
-                  {/* Download permission option for newly added workshop materials */}
-                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-[11px]">
-                    <span className="text-slate-300 font-semibold flex items-center gap-1.5">
-                      {allowDownloadDrafts[slot.workshopKey] === false ? (
-                        <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      ) : (
-                        <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      )}
-                      <span>Izin Unduh Peserta:</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAllowDownloadDrafts((prev) => ({
-                          ...prev,
-                          [slot.workshopKey]: prev[slot.workshopKey] === false,
-                        }))
-                      }
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
-                        allowDownloadDrafts[slot.workshopKey] === false
-                          ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 hover:bg-amber-500/30'
-                          : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30'
-                      }`}
-                    >
-                      {allowDownloadDrafts[slot.workshopKey] === false ? (
-                        <>
-                          <Lock className="w-2.5 h-2.5" />
-                          <span>Hanya Baca</span>
-                        </>
-                      ) : (
-                        <>
-                          <Download className="w-2.5 h-2.5" />
-                          <span>Bisa Diunduh</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  {/* Download permission option (applies immediately to all existing & newly added materials in this workshop) */}
+                  {(() => {
+                    const slotEffectiveAllow =
+                      list.length > 0
+                        ? list.some((m) => m.allowDownload !== false)
+                        : allowDownloadDrafts[slot.workshopKey] !== false;
+                    return (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-[11px]">
+                        <span className="text-slate-300 font-semibold flex items-center gap-1.5">
+                          {!slotEffectiveAllow ? (
+                            <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          )}
+                          <span>Izin Unduh Peserta:</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSlotAllAllowDownload(slot, slotEffectiveAllow)}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                            !slotEffectiveAllow
+                              ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 hover:bg-amber-500/30'
+                              : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30'
+                          }`}
+                        >
+                          {!slotEffectiveAllow ? (
+                            <>
+                              <Lock className="w-2.5 h-2.5" />
+                              <span>Hanya Baca</span>
+                            </>
+                          ) : (
+                            <>
+                              <Download className="w-2.5 h-2.5" />
+                              <span>Bisa Diunduh</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   <input
                     type="file"
@@ -869,12 +896,12 @@ export const AdminWorkshopMaterialsUploader: React.FC<AdminWorkshopMaterialsUplo
                                 {item.allowDownload === false ? (
                                   <>
                                     <Lock className="w-3 h-3" />
-                                    <span className="hidden sm:inline">Hanya Baca</span>
+                                    <span>Hanya Baca</span>
                                   </>
                                 ) : (
                                   <>
                                     <Download className="w-3 h-3" />
-                                    <span className="hidden sm:inline">Unduh ON</span>
+                                    <span>Bisa Diunduh</span>
                                   </>
                                 )}
                               </button>
@@ -975,6 +1002,8 @@ export const AdminWorkshopMaterialsUploader: React.FC<AdminWorkshopMaterialsUplo
             fileName={previewMaterial.fileName}
             isLoading={isLoadingPreview}
             error={previewError}
+            allowDownload={previewMaterial.allowDownload !== false}
+            watermarkText={eventInfo.title}
           />
         </div>
       )}

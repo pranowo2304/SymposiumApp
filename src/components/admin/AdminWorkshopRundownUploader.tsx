@@ -746,6 +746,7 @@ export const AdminWorkshopRundownUploader: React.FC<AdminWorkshopRundownUploader
             fileName={activePreviewPdf.fileName}
             isLoading={isLoadingPreview}
             error={previewError}
+            watermarkText={eventInfo.title}
           />
         </div>
       )}

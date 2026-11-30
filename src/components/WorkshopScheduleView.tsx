@@ -37,6 +37,7 @@ import {
 } from '../utils/presentationPdfStorage';
 import { fetchPdfMaterialBlobFromFirestore } from '../services/firestoreSyncService';
 import { evaluateWorkshopTrackMaterialAccess } from '../utils/materialAccess';
+import { downloadWatermarkedPdf } from '../utils/pdfWatermark';
 import { PdfViewer } from './PdfViewer';
 
 interface WorkshopScheduleViewProps {
@@ -61,6 +62,7 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
   onOpenParticipantLogin,
 }) => {
   const info = eventInfo || SYMPOSIUM_INFO;
+  const eventWatermarkTitle = (info.title || SYMPOSIUM_INFO.title || '').trim();
   const rundownMap: Record<string, WorkshopRundownPdf> = info.workshopRundownPdfs || {};
   const materialsMap: Record<string, WorkshopMaterialPdf[]> = info.workshopMaterials || {};
 
@@ -188,6 +190,7 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
   const [isLoadingMatPdf, setIsLoadingMatPdf] = useState<boolean>(false);
   const [matPdfError, setMatPdfError] = useState<string | null>(null);
   const [downloadingMaterialId, setDownloadingMaterialId] = useState<string | null>(null);
+  const [isDownloadingRundown, setIsDownloadingRundown] = useState<boolean>(false);
 
   useEffect(() => {
     if (activeMaterials.length > 0) {
@@ -356,20 +359,18 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
   const handleDirectDownloadMaterial = async (item: WorkshopMaterialPdf) => {
     if (!materialAccess.allowed || item.allowDownload === false) return;
 
-    if (item.externalUrl) {
-      const urls = buildExternalPdfUrls(item.externalUrl);
-      const link = document.createElement('a');
-      link.href = urls.downloadUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      return;
-    }
-
     setDownloadingMaterialId(item.id);
     try {
+      if (item.externalUrl) {
+        const urls = buildExternalPdfUrls(item.externalUrl);
+        await downloadWatermarkedPdf({
+          externalUrl: urls.downloadUrl,
+          fileName: item.fileName || `${item.title}.pdf`,
+          watermarkText: eventWatermarkTitle,
+        });
+        return;
+      }
+
       let blob: Blob | null = null;
       if (activeMaterial?.id === item.id && matBlob) {
         blob = matBlob;
@@ -394,19 +395,35 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
         return;
       }
 
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = item.fileName || `${item.title}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      await downloadWatermarkedPdf({
+        blob,
+        fileName: item.fileName || `${item.title}.pdf`,
+        watermarkText: eventWatermarkTitle,
+      });
     } catch (err: any) {
       console.error('Failed downloading workshop material PDF:', err);
       setMatPdfError(err?.message || 'Gagal mengunduh file materi workshop PDF.');
     } finally {
       setDownloadingMaterialId(null);
+    }
+  };
+
+  const handleDownloadActiveRundown = async () => {
+    if (!activePdf || !activeDownloadUrl || isDownloadingRundown) return;
+    setIsDownloadingRundown(true);
+    try {
+      await downloadWatermarkedPdf({
+        blob: pdfBlob,
+        blobUrl: blobPreviewUrl,
+        externalUrl: externalUrls?.downloadUrl || activePdf.externalUrl || null,
+        fileName: activePdf.fileName || `${activePdf.title || 'rundown-workshop'}.pdf`,
+        watermarkText: eventWatermarkTitle,
+      });
+    } catch (err: any) {
+      console.error('Failed downloading watermarked workshop rundown PDF:', err);
+      setPdfError(err?.message || 'Gagal mengunduh file rundown workshop PDF.');
+    } finally {
+      setIsDownloadingRundown(false);
     }
   };
 
@@ -615,27 +632,29 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                   )}
                 </div>
 
-                {activeDownloadUrl &&
-                  (activePdf.externalUrl ? (
-                    <a
-                      href={activeDownloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition-colors shrink-0"
-                    >
+                {activeDownloadUrl && (
+                  <button
+                    type="button"
+                    disabled={isDownloadingRundown}
+                    onClick={handleDownloadActiveRundown}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-65 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition-colors shrink-0 cursor-pointer"
+                  >
+                    {isDownloadingRundown ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : activePdf.externalUrl ? (
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Buka / Unduh Rundown PDF</span>
-                    </a>
-                  ) : (
-                    <a
-                      href={activeDownloadUrl}
-                      download={activePdf.fileName}
-                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition-colors shrink-0"
-                    >
+                    ) : (
                       <Download className="w-3.5 h-3.5" />
-                      <span>Unduh Rundown PDF</span>
-                    </a>
-                  ))}
+                    )}
+                    <span>
+                      {isDownloadingRundown
+                        ? 'Menyiapkan PDF...'
+                        : activePdf.externalUrl
+                        ? 'Buka / Unduh Rundown PDF'
+                        : 'Unduh Rundown PDF'}
+                    </span>
+                  </button>
+                )}
               </div>
 
               <PdfViewer
@@ -647,6 +666,7 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                 fileName={activePdf.fileName}
                 isLoading={isLoadingPdf}
                 error={pdfError}
+                watermarkText={eventWatermarkTitle}
               />
             </div>
           ) : (
@@ -943,27 +963,29 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                             <span>Hanya Baca</span>
                           </span>
                         ) : (
-                          activeMatDownloadUrl &&
-                          (activeMaterial.externalUrl ? (
-                            <a
-                              href={activeMatDownloadUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition-colors shrink-0"
+                          activeMatDownloadUrl && (
+                            <button
+                              type="button"
+                              disabled={downloadingMaterialId === activeMaterial.id}
+                              onClick={() => handleDirectDownloadMaterial(activeMaterial)}
+                              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-65 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition-colors shrink-0 cursor-pointer"
                             >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                              <span>Buka / Unduh Materi PDF</span>
-                            </a>
-                          ) : (
-                            <a
-                              href={activeMatDownloadUrl}
-                              download={activeMaterial.fileName}
-                              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition-colors shrink-0"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>Unduh Materi PDF</span>
-                            </a>
-                          ))
+                              {downloadingMaterialId === activeMaterial.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : activeMaterial.externalUrl ? (
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              ) : (
+                                <Download className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {downloadingMaterialId === activeMaterial.id
+                                  ? 'Menyiapkan PDF...'
+                                  : activeMaterial.externalUrl
+                                  ? 'Buka / Unduh Materi PDF'
+                                  : 'Unduh Materi PDF'}
+                              </span>
+                            </button>
+                          )
                         )}
                       </div>
 
@@ -977,6 +999,7 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                         isLoading={isLoadingMatPdf}
                         error={matPdfError}
                         allowDownload={activeMaterial.allowDownload !== false}
+                        watermarkText={eventWatermarkTitle}
                       />
                     </div>
                   )}

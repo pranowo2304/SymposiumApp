@@ -34,7 +34,6 @@ import { getThemePalette } from '../utils/themeColors';
 import {
   base64ToPdfBlob,
   buildExternalPdfUrls,
-  formatPdfFileSize,
   getPdfMaterialLocal,
 } from '../utils/presentationPdfStorage';
 import { fetchPdfMaterialBlobFromFirestore } from '../services/firestoreSyncService';
@@ -713,7 +712,7 @@ ${takeawaysList}
                                 : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
                             }`}
                           >
-                            <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
                               <div
                                 className={`p-2 rounded-lg shrink-0 ${
                                   isSelected
@@ -725,25 +724,13 @@ ${takeawaysList}
                               </div>
                               <div className="min-w-0">
                                 <h4 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                                  {mat.title}
+                                  {mat.title || mat.fileName}
                                 </h4>
-                                <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] text-slate-500">
-                                  <span className="truncate max-w-[200px]">{mat.fileName}</span>
-                                  <span>•</span>
-                                  <span className="font-semibold text-slate-700">
-                                    {mat.externalUrl
-                                      ? 'Tautan PDF Eksternal'
-                                      : formatPdfFileSize(mat.fileSize)}
-                                  </span>
-                                  {mat.speakerName && (
-                                    <>
-                                      <span>•</span>
-                                      <span className="text-indigo-700 font-semibold">
-                                        {mat.speakerName}
-                                      </span>
-                                    </>
-                                  )}
-                                </div>
+                                {mat.speakerName && (
+                                  <div className="mt-0.5 text-[11px] text-indigo-700 font-semibold truncate">
+                                    {mat.speakerName}
+                                  </div>
+                                )}
                               </div>
                             </div>
 

@@ -33,7 +33,6 @@ import {
 import {
   base64ToPdfBlob,
   buildExternalPdfUrls,
-  formatPdfFileSize,
   getPdfMaterialLocal,
 } from '../utils/presentationPdfStorage';
 import { fetchPdfMaterialBlobFromFirestore } from '../services/firestoreSyncService';
@@ -607,17 +606,13 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-100">
                 <div className="min-w-0">
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
-                    {activePdf.title || `Rundown ${activeSlot.workshopLabel}`}
+                    {activePdf.title || activePdf.fileName || `Rundown ${activeSlot.workshopLabel}`}
                   </h3>
-                  <p className="text-xs text-slate-500 truncate mt-0.5">
-                    {activePdf.fileName} •{' '}
-                    <strong className="text-slate-700">
-                      {activePdf.externalUrl
-                        ? 'Tautan PDF Eksternal'
-                        : formatPdfFileSize(activePdf.fileSize)}
-                    </strong>
-                    {activeSlot.roomLabel ? ` • ${activeSlot.roomLabel}` : ''}
-                  </p>
+                  {activeSlot.roomLabel && (
+                    <p className="text-xs text-slate-500 truncate mt-0.5">
+                      {activeSlot.roomLabel}
+                    </p>
+                  )}
                 </div>
 
                 {activeDownloadUrl &&
@@ -775,14 +770,13 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                           </div>
                           <div className="min-w-0">
                             <div className="text-xs font-bold text-slate-800 truncate">
-                              {item.title}
+                              {item.title || item.fileName}
                             </div>
-                            <div className="text-[10px] text-slate-500 truncate">
-                              {item.speakerName ? `${item.speakerName} • ` : ''}
-                              {item.externalUrl
-                                ? 'PDF Eksternal'
-                                : formatPdfFileSize(item.fileSize)}
-                            </div>
+                            {item.speakerName && (
+                              <div className="text-[10px] text-slate-500 truncate">
+                                {item.speakerName}
+                              </div>
+                            )}
                           </div>
                         </div>
                         <Lock className="w-4 h-4 text-amber-600 shrink-0" />
@@ -869,7 +863,7 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                               </div>
                               <div className="min-w-0 flex-1 space-y-0.5">
                                 <h4 className="text-xs sm:text-sm font-extrabold text-slate-900 leading-snug break-words">
-                                  {item.title}
+                                  {item.title || item.fileName}
                                 </h4>
                                 {item.speakerName && (
                                   <p className="text-[11px] text-indigo-700 font-semibold flex items-center gap-1">
@@ -877,14 +871,6 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                                     <span className="truncate">{item.speakerName}</span>
                                   </p>
                                 )}
-                                <p className="text-[11px] text-slate-500 truncate">
-                                  {item.fileName} •{' '}
-                                  <strong className="text-slate-700">
-                                    {item.externalUrl
-                                      ? 'Tautan PDF Eksternal'
-                                      : formatPdfFileSize(item.fileSize)}
-                                  </strong>
-                                </p>
                               </div>
                             </div>
 
@@ -930,17 +916,13 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-100">
                         <div className="min-w-0">
                           <h3 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
-                            {activeMaterial.title}
+                            {activeMaterial.title || activeMaterial.fileName}
                           </h3>
-                          <p className="text-xs text-slate-500 truncate mt-0.5">
-                            {activeMaterial.speakerName ? `${activeMaterial.speakerName} • ` : ''}
-                            {activeMaterial.fileName} •{' '}
-                            <strong className="text-slate-700">
-                              {activeMaterial.externalUrl
-                                ? 'Tautan PDF Eksternal'
-                                : formatPdfFileSize(activeMaterial.fileSize)}
-                            </strong>
-                          </p>
+                          {activeMaterial.speakerName && (
+                            <p className="text-xs text-slate-500 truncate mt-0.5">
+                              {activeMaterial.speakerName}
+                            </p>
+                          )}
                         </div>
 
                         {activeMatDownloadUrl &&

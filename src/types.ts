@@ -28,6 +28,7 @@ export interface PresentationMaterial {
   chunkCount: number;
   externalUrl?: string;
   speakerName?: string;
+  allowDownload?: boolean;
   uploadedAt: string;
 }
 
@@ -118,6 +119,7 @@ export interface WorkshopMaterialPdf {
   mimeType: string;
   chunkCount: number;
   externalUrl?: string;
+  allowDownload?: boolean;
   uploadedAt: string;
 }
 

@@ -726,9 +726,19 @@ ${takeawaysList}
                                 <h4 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
                                   {mat.title || mat.fileName}
                                 </h4>
-                                {mat.speakerName && (
-                                  <div className="mt-0.5 text-[11px] text-indigo-700 font-semibold truncate">
-                                    {mat.speakerName}
+                                {(mat.speakerName || mat.allowDownload === false) && (
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                    {mat.speakerName && (
+                                      <span className="text-indigo-700 font-semibold truncate">
+                                        {mat.speakerName}
+                                      </span>
+                                    )}
+                                    {mat.allowDownload === false && (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">
+                                        <Lock className="w-2.5 h-2.5" />
+                                        <span>Hanya Baca</span>
+                                      </span>
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -762,35 +772,47 @@ ${takeawaysList}
                         fileName={activeMaterial.fileName}
                         isLoading={isLoadingPdf}
                         error={pdfError}
+                        allowDownload={activeMaterial.allowDownload !== false}
                       />
 
-                      {activeDownloadUrl && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                          <span className="truncate">
-                            File: <strong className="text-slate-700">{activeMaterial.fileName}</strong>
-                            {activeMaterial.speakerName ? ` • ${activeMaterial.speakerName}` : ''}
+                      {activeMaterial.allowDownload === false ? (
+                        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200/80 text-[11px] text-amber-900">
+                          <span className="flex items-center gap-1.5 font-semibold">
+                            <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span>
+                              Materi ini hanya dapat dibaca langsung di aplikasi (unduhan dinonaktifkan oleh panitia).
+                            </span>
                           </span>
-                          {activeMaterial.externalUrl ? (
-                            <a
-                              href={activeDownloadUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                              <span>Buka / Unduh PDF</span>
-                            </a>
-                          ) : (
-                            <a
-                              href={activeDownloadUrl}
-                              download={activeMaterial.fileName}
-                              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>Unduh File PDF</span>
-                            </a>
-                          )}
                         </div>
+                      ) : (
+                        activeDownloadUrl && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                            <span className="truncate">
+                              File: <strong className="text-slate-700">{activeMaterial.title || activeMaterial.fileName}</strong>
+                              {activeMaterial.speakerName ? ` • ${activeMaterial.speakerName}` : ''}
+                            </span>
+                            {activeMaterial.externalUrl ? (
+                              <a
+                                href={activeDownloadUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>Buka / Unduh PDF</span>
+                              </a>
+                            ) : (
+                              <a
+                                href={activeDownloadUrl}
+                                download={activeMaterial.fileName}
+                                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Unduh File PDF</span>
+                              </a>
+                            )}
+                          </div>
+                        )
                       )}
                     </div>
                   )}

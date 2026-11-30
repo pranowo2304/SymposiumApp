@@ -17,6 +17,7 @@ import {
   Square,
   Globe,
   FileText,
+  Lock,
 } from 'lucide-react';
 
 // Configure bundled local PDF.js worker (works offline, in AI Studio iframe, and on Vercel)
@@ -28,6 +29,7 @@ interface PdfPageCanvasProps {
   scale: number;
   containerWidth: number;
   eager?: boolean;
+  allowDownload?: boolean;
 }
 
 const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
@@ -36,6 +38,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   scale,
   containerWidth,
   eager = false,
+  allowDownload = true,
 }) => {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -155,8 +158,21 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
           <span>{renderError}</span>
         </div>
       ) : (
-        <div className="p-1.5 sm:p-2 w-full flex justify-center overflow-x-auto bg-slate-50/40">
-          <canvas ref={canvasRef} className="block max-w-full rounded-xs bg-white" />
+        <div
+          className={`p-1.5 sm:p-2 w-full flex justify-center overflow-x-auto bg-slate-50/40 ${
+            !allowDownload ? 'select-none' : ''
+          }`}
+          onContextMenu={(e) => {
+            if (!allowDownload) e.preventDefault();
+          }}
+        >
+          <canvas
+            ref={canvasRef}
+            onContextMenu={(e) => {
+              if (!allowDownload) e.preventDefault();
+            }}
+            className="block max-w-full rounded-xs bg-white"
+          />
         </div>
       )}
     </div>
@@ -172,6 +188,7 @@ interface PdfViewerProps {
   fileName: string;
   isLoading?: boolean;
   error?: string | null;
+  allowDownload?: boolean;
 }
 
 export const PdfViewer: React.FC<PdfViewerProps> = ({
@@ -183,6 +200,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   fileName,
   isLoading = false,
   error = null,
+  allowDownload = true,
 }) => {
   const viewerRootRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -417,8 +435,12 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
 
   const isExternalOnly = Boolean(externalPreviewUrl && !blob && !blobUrl);
   const canUseCanvasViewer = Boolean(pdfDoc && numPages > 0);
-  const iframeSrc = blobUrl || externalPreviewUrl || '';
-  const downloadHref = blobUrl || externalDownloadUrl || externalPreviewUrl || '';
+  const rawIframeSrc = blobUrl || externalPreviewUrl || '';
+  const iframeSrc =
+    !allowDownload && rawIframeSrc && !rawIframeSrc.includes('drive.google.com')
+      ? `${rawIframeSrc.split('#')[0]}#toolbar=0&navpanes=0`
+      : rawIframeSrc;
+  const downloadHref = allowDownload ? blobUrl || externalDownloadUrl || externalPreviewUrl || '' : '';
   const combinedError = error || parseError;
 
   const viewerBody = (
@@ -541,8 +563,8 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
             </>
           )}
 
-          {/* Switch between Embedded Slide Viewer and Native/External Iframe */}
-          {canUseCanvasViewer && iframeSrc && (
+          {/* Switch between Embedded Slide Viewer and Native/External Iframe (only when download is allowed) */}
+          {allowDownload && canUseCanvasViewer && iframeSrc && (
             <button
               type="button"
               onClick={() =>
@@ -588,9 +610,18 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
             )}
           </button>
 
-          {/* Download / Open link */}
-          {downloadHref && (
-            isExternalOnly ? (
+          {/* Download / Open link or View-Only badge */}
+          {!allowDownload ? (
+            <span
+              className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 font-bold text-[11px] flex items-center gap-1"
+              title="Materi ini hanya dapat dibaca langsung di aplikasi (unduhan dinonaktifkan oleh panitia)"
+            >
+              <Lock className="w-3 h-3" />
+              <span>Hanya Baca</span>
+            </span>
+          ) : (
+            downloadHref &&
+            (isExternalOnly ? (
               <a
                 href={downloadHref}
                 target="_blank"
@@ -609,7 +640,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                 <Download className="w-3 h-3" />
                 <span>Unduh</span>
               </a>
-            )
+            ))
           )}
         </div>
       </div>
@@ -634,7 +665,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <span>{combinedError}</span>
             </div>
-            {blobUrl && (
+            {allowDownload && blobUrl && (
               <button
                 type="button"
                 onClick={() => setRenderMode('iframe')}
@@ -668,6 +699,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                 scale={zoom}
                 containerWidth={containerWidth}
                 eager
+                allowDownload={allowDownload}
               />
               {numPages > 1 && (
                 <div className="flex items-center justify-center gap-3 pt-1 pb-2">
@@ -705,6 +737,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                   scale={zoom}
                   containerWidth={containerWidth}
                   eager={pageNum <= 2}
+                  allowDownload={allowDownload}
                 />
               ))}
             </div>

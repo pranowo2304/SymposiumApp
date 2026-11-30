@@ -354,7 +354,7 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
   ]);
 
   const handleDirectDownloadMaterial = async (item: WorkshopMaterialPdf) => {
-    if (!materialAccess.allowed) return;
+    if (!materialAccess.allowed || item.allowDownload === false) return;
 
     if (item.externalUrl) {
       const urls = buildExternalPdfUrls(item.externalUrl);
@@ -865,11 +865,21 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                                 <h4 className="text-xs sm:text-sm font-extrabold text-slate-900 leading-snug break-words">
                                   {item.title || item.fileName}
                                 </h4>
-                                {item.speakerName && (
-                                  <p className="text-[11px] text-indigo-700 font-semibold flex items-center gap-1">
-                                    <User className="w-3 h-3 shrink-0" />
-                                    <span className="truncate">{item.speakerName}</span>
-                                  </p>
+                                {(item.speakerName || item.allowDownload === false) && (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {item.speakerName && (
+                                      <p className="text-[11px] text-indigo-700 font-semibold flex items-center gap-1">
+                                        <User className="w-3 h-3 shrink-0" />
+                                        <span className="truncate">{item.speakerName}</span>
+                                      </p>
+                                    )}
+                                    {item.allowDownload === false && (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                        <Lock className="w-2.5 h-2.5" />
+                                        <span>Hanya Baca</span>
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             </div>
@@ -888,21 +898,23 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                                 <span>{isSelectedMat ? 'Sedang Dibuka' : 'Lihat PDF'}</span>
                               </button>
 
-                              <button
-                                type="button"
-                                disabled={isDownloading}
-                                onClick={() => handleDirectDownloadMaterial(item)}
-                                className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer transition-colors"
-                              >
-                                {isDownloading ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                ) : item.externalUrl ? (
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                ) : (
-                                  <Download className="w-3.5 h-3.5" />
-                                )}
-                                <span>{isDownloading ? 'Mengunduh...' : 'Unduh PDF'}</span>
-                              </button>
+                              {item.allowDownload !== false && (
+                                <button
+                                  type="button"
+                                  disabled={isDownloading}
+                                  onClick={() => handleDirectDownloadMaterial(item)}
+                                  className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer transition-colors"
+                                >
+                                  {isDownloading ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : item.externalUrl ? (
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Download className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{isDownloading ? 'Mengunduh...' : 'Unduh PDF'}</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         );
@@ -925,7 +937,13 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                           )}
                         </div>
 
-                        {activeMatDownloadUrl &&
+                        {activeMaterial.allowDownload === false ? (
+                          <span className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-1.5 shrink-0">
+                            <Lock className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Hanya Baca</span>
+                          </span>
+                        ) : (
+                          activeMatDownloadUrl &&
                           (activeMaterial.externalUrl ? (
                             <a
                               href={activeMatDownloadUrl}
@@ -945,7 +963,8 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                               <Download className="w-3.5 h-3.5" />
                               <span>Unduh Materi PDF</span>
                             </a>
-                          ))}
+                          ))
+                        )}
                       </div>
 
                       <PdfViewer
@@ -957,6 +976,7 @@ export const WorkshopScheduleView: React.FC<WorkshopScheduleViewProps> = ({
                         fileName={activeMaterial.fileName}
                         isLoading={isLoadingMatPdf}
                         error={matPdfError}
+                        allowDownload={activeMaterial.allowDownload !== false}
                       />
                     </div>
                   )}

@@ -292,6 +292,7 @@ function sanitizeWorkshopMaterialsMap(
             mimeType: clampStr(item.mimeType, 100, 'application/pdf'),
             chunkCount: Math.max(0, Math.min(100, Math.round(Number(item.chunkCount) || 0))),
             ...(item.externalUrl ? { externalUrl: clampStr(item.externalUrl, 1000) } : {}),
+            allowDownload: item.allowDownload !== false,
             uploadedAt: clampStr(item.uploadedAt, 60, new Date().toISOString()),
           };
         });
@@ -448,6 +449,7 @@ function sanitizeSessionPayload(session: Session) {
             : 0,
         externalUrl: clampStr(mat.externalUrl, 1000),
         speakerName: clampStr(mat.speakerName, 200),
+        allowDownload: mat.allowDownload !== false,
         uploadedAt: clampStr(mat.uploadedAt, 60, new Date().toISOString()),
       }))
     : [];

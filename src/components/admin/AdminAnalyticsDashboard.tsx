@@ -31,15 +31,21 @@ import {
   Bookmark,
   QrCode
 } from 'lucide-react';
-import { Session, Participant, AttendanceRecord } from '../../types';
+import { Session, Participant, AttendanceRecord, Room, RoomAttendanceRecord } from '../../types';
+import { AdminRoomAttendanceChart } from './AdminRoomAttendanceChart';
 
 interface AdminAnalyticsDashboardProps {
   sessions: Session[];
   participants: Participant[];
+  rooms?: Room[];
+  roomAttendances?: RoomAttendanceRecord[];
   attendances?: AttendanceRecord[];
   bookmarks?: string[];
+  isCloudAdmin?: boolean;
+  lastCloudSyncedAt?: string | null;
   onShowToast?: (msg: string) => void;
   onNavigateToSessionTab?: (type: 'symposium' | 'workshop') => void;
+  onNavigateToAttendanceTab?: () => void;
 }
 
 // Preset color palette for medical specialties in the bar chart
@@ -67,10 +73,15 @@ const DEFAULT_BAR_COLOR = '#0284c7';
 export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = ({
   sessions,
   participants,
+  rooms = [],
+  roomAttendances = [],
   attendances = [],
   bookmarks = [],
+  isCloudAdmin = false,
+  lastCloudSyncedAt = null,
   onShowToast,
-  onNavigateToSessionTab
+  onNavigateToSessionTab,
+  onNavigateToAttendanceTab,
 }) => {
   // Filters
   const [sessionTypeFilter, setSessionTypeFilter] = useState<'all' | 'symposium' | 'workshop'>('all');
@@ -440,25 +451,37 @@ Sesi Dibookmark Peserta: ${kpis.totalBookmarks} sesi`;
           </div>
         </div>
 
-        {/* Real-time Interaction Engagement */}
+        {/* Real-time Room Attendance Count */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-md flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 text-white flex items-center justify-center shrink-0 shadow-md">
+          <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-emerald-600 to-cyan-500 text-white flex items-center justify-center shrink-0 shadow-md">
             <TrendingUp className="w-6 h-6" />
           </div>
           <div>
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-              Interaksi Presensi & Bookmark
+              Presensi Ruangan Real-time
             </span>
-            <h4 className="text-xl font-black text-white">
-              {kpis.totalPresensi} <span className="text-xs font-bold text-slate-400">QR Scan</span>
+            <h4 className="text-xl font-black text-white font-mono tabular-nums">
+              {(roomAttendances.length || kpis.totalPresensi).toLocaleString('id-ID')}{' '}
+              <span className="text-xs font-bold text-slate-400">Kehadiran</span>
             </h4>
-            <span className="text-xs text-purple-300 font-semibold mt-0.5 block">
-              {kpis.totalBookmarks} Sesi Tersimpan di Jadwal
+            <span className="text-xs text-emerald-400 font-semibold mt-0.5 block font-mono tabular-nums">
+              {roomAttendances.filter((r) => r.syncStatus === 'synced').length.toLocaleString('id-ID')} tersinkron No. Reg
             </span>
           </div>
         </div>
 
       </div>
+
+      {/* Real-time Room Attendance Visualization (Recharts) */}
+      <AdminRoomAttendanceChart
+        roomAttendances={roomAttendances}
+        rooms={rooms}
+        sessions={sessions}
+        isCloudAdmin={isCloudAdmin}
+        lastCloudSyncedAt={lastCloudSyncedAt}
+        onOpenAttendanceManager={onNavigateToAttendanceTab}
+        onShowToast={onShowToast}
+      />
 
       {/* Main Chart Control Toolbar */}
       <div className="bg-slate-900/95 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-4">

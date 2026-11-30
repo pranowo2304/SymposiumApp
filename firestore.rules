@@ -460,6 +460,56 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
+    function isValidRoomAttendance(data) {
+      return data.keys().hasAll([
+          'id', 'sessionId', 'sessionTitle', 'day', 'room', 'registrationNumber',
+          'participantName', 'checkInTime', 'status', 'syncStatus', 'importedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'sessionId', 'sessionTitle', 'day', 'room', 'registrationNumber',
+          'participantId', 'participantName', 'participantInstitution', 'participantRole',
+          'participantTicketType', 'badgeId', 'attendanceDate', 'checkInTime', 'status', 'syncStatus',
+          'notes', 'source', 'importedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.sessionId) &&
+        data.sessionTitle is string && data.sessionTitle.size() >= 1 && data.sessionTitle.size() <= 300 &&
+        data.day is string && data.day.size() >= 1 && data.day.size() <= 80 &&
+        data.room is string && data.room.size() >= 1 && data.room.size() <= 120 &&
+        data.registrationNumber is string && data.registrationNumber.size() >= 1 && data.registrationNumber.size() <= 80 &&
+        isValidOptionalString(data, 'participantId', 128) &&
+        data.participantName is string && data.participantName.size() >= 1 && data.participantName.size() <= 180 &&
+        isValidOptionalString(data, 'participantInstitution', 200) &&
+        isValidOptionalString(data, 'participantRole', 100) &&
+        isValidOptionalString(data, 'participantTicketType', 120) &&
+        isValidOptionalString(data, 'badgeId', 80) &&
+        isValidOptionalString(data, 'attendanceDate', 40) &&
+        data.checkInTime is string && data.checkInTime.size() >= 1 && data.checkInTime.size() <= 60 &&
+        data.status in ['Hadir', 'Terlambat', 'Izin'] &&
+        data.syncStatus in ['synced', 'unmatched'] &&
+        isValidOptionalString(data, 'notes', 300) &&
+        (!('source' in data) || data.source in ['import', 'manual']) &&
+        data.importedAt is string && data.importedAt.size() >= 1 && data.importedAt.size() <= 60 &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidParticipantAttendanceSummary(data) {
+      return data.keys().hasAll([
+          'id', 'registrationNumber', 'totalAttended', 'records', 'isActive', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'registrationNumber', 'participantName', 'totalAttended', 'records', 'isActive', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.registrationNumber is string && data.registrationNumber.size() >= 1 && data.registrationNumber.size() <= 80 &&
+        isValidOptionalString(data, 'participantName', 180) &&
+        data.totalAttended is number && data.totalAttended >= 0 && data.totalAttended <= 100 &&
+        data.records is list && data.records.size() <= 100 &&
+        (data.records.size() == 0 || data.records[0] is map) &&
+        data.isActive is bool &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
     // =========================================================================
     // CONNECTIVITY HEALTH CHECK DOC (/test/connection)
     // =========================================================================
@@ -706,6 +756,22 @@ service cloud.firestore {
       allow get: if isValidId(lookupId) && (resource == null || existing().isActive == true);
       allow list: if isAdmin();
       allow create, update: if isAdmin() && isValidId(lookupId) && isValidRegistrantDirectory(incoming()) && incoming().id == lookupId;
+      allow delete: if isAdmin() && isValidId(lookupId);
+    }
+
+    // Admin-managed room attendance records per session synced with participant registration numbers
+    match /room_attendances/{recordId} {
+      allow get: if isValidId(recordId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(recordId) && isValidRoomAttendance(incoming()) && incoming().id == recordId;
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    // Non-PII single-document attendance summary keyed by normalized registration number (no public list)
+    match /participant_attendance_summaries/{lookupId} {
+      allow get: if isValidId(lookupId) && (resource == null || existing().isActive == true);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(lookupId) && isValidParticipantAttendanceSummary(incoming()) && incoming().id == lookupId;
       allow delete: if isAdmin() && isValidId(lookupId);
     }
   }

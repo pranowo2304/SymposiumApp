@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
+  ClipboardCheck,
+  Clock,
   IdCard,
   LogIn,
   LogOut,
+  MapPin,
   ShieldAlert,
   X,
 } from 'lucide-react';
-import { Participant, SymposiumInfo } from '../types';
+import { Participant, ParticipantAttendanceEntry, SymposiumInfo } from '../types';
 import { SYMPOSIUM_INFO } from '../data/symposiumData';
 import { findParticipantByIdRegistrant } from '../data/participantData';
 import { lookupParticipantByIdRegistrantInFirestore } from '../services/firestoreSyncService';
@@ -25,6 +28,7 @@ interface ParticipantLoginModalProps {
   onLogout: () => void;
   onGoogleSignIn?: () => Promise<{ ok: boolean; error?: string }>;
   eventInfo?: SymposiumInfo;
+  participantAttendances?: ParticipantAttendanceEntry[];
 }
 
 export const ParticipantLoginModal: React.FC<ParticipantLoginModalProps> = ({
@@ -37,13 +41,14 @@ export const ParticipantLoginModal: React.FC<ParticipantLoginModalProps> = ({
   onLogout,
   onGoogleSignIn,
   eventInfo,
+  participantAttendances = [],
 }) => {
   const [idRegistrantInput, setIdRegistrantInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [showSwitchForm, setShowSwitchForm] = useState(false);
-  const [activeView, setActiveView] = useState<'card' | 'certificate'>('card');
+  const [activeView, setActiveView] = useState<'card' | 'attendance' | 'certificate'>('card');
 
   const availableCertificates = useMemo(
     () =>
@@ -156,6 +161,8 @@ export const ParticipantLoginModal: React.FC<ParticipantLoginModalProps> = ({
             <div className="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-emerald-600/25">
               {activeView === 'certificate' && isParticipantLoggedIn && !showSwitchForm ? (
                 <Award className="w-6 h-6" />
+              ) : activeView === 'attendance' && isParticipantLoggedIn && !showSwitchForm ? (
+                <ClipboardCheck className="w-6 h-6" />
               ) : (
                 <IdCard className="w-6 h-6" />
               )}
@@ -170,7 +177,9 @@ export const ParticipantLoginModal: React.FC<ParticipantLoginModalProps> = ({
                 {isParticipantLoggedIn && !showSwitchForm
                   ? activeView === 'certificate'
                     ? 'E-Sertifikat Peserta'
-                    : 'Kartu Identitas Peserta'
+                    : activeView === 'attendance'
+                      ? 'Riwayat Absensi Ruangan'
+                      : 'Kartu Identitas Peserta'
                   : 'Login Peserta'}
               </h2>
             </div>
@@ -185,43 +194,133 @@ export const ParticipantLoginModal: React.FC<ParticipantLoginModalProps> = ({
             </div>
           )}
 
-          {/* Active Participant Identity Card / E-Certificate View */}
+          {/* Active Participant Identity Card / Absensi / E-Certificate View */}
           {isParticipantLoggedIn && !showSwitchForm && (
             <div className="space-y-4">
-              {availableCertificates.length > 0 && (
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-emerald-50 border border-emerald-100">
-                  <button
-                    type="button"
-                    onClick={() => setActiveView('card')}
-                    className={`min-h-[42px] py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      activeView === 'card'
-                        ? 'bg-emerald-600 text-white font-extrabold shadow-xs'
-                        : 'text-slate-600 hover:text-emerald-900 hover:bg-white/70'
-                    }`}
-                  >
-                    <IdCard className="w-3.5 h-3.5" />
-                    <span>Kartu Identitas</span>
-                  </button>
+              <div
+                className={`grid ${
+                  availableCertificates.length > 0 ? 'grid-cols-3' : 'grid-cols-2'
+                } gap-1.5 p-1 rounded-2xl bg-emerald-50 border border-emerald-100`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setActiveView('card')}
+                  className={`min-h-[42px] py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    activeView === 'card'
+                      ? 'bg-emerald-600 text-white font-extrabold shadow-xs'
+                      : 'text-slate-600 hover:text-emerald-900 hover:bg-white/70'
+                  }`}
+                >
+                  <IdCard className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Kartu ID</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('attendance')}
+                  className={`min-h-[42px] py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    activeView === 'attendance'
+                      ? 'bg-emerald-600 text-white font-extrabold shadow-xs'
+                      : 'text-slate-600 hover:text-emerald-900 hover:bg-white/70'
+                  }`}
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate tabular-nums">
+                    Absensi ({participantAttendances.length})
+                  </span>
+                </button>
+                {availableCertificates.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setActiveView('certificate')}
-                    className={`min-h-[42px] py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    className={`min-h-[42px] py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       activeView === 'certificate'
                         ? 'bg-emerald-600 text-white font-extrabold shadow-xs'
                         : 'text-slate-600 hover:text-emerald-900 hover:bg-white/70'
                     }`}
                   >
-                    <Award className="w-3.5 h-3.5" />
-                    <span>E-Sertifikat ({availableCertificates.length})</span>
+                    <Award className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate tabular-nums">
+                      Sertifikat ({availableCertificates.length})
+                    </span>
                   </button>
-                </div>
-              )}
+                )}
+              </div>
 
               {activeView === 'certificate' && availableCertificates.length > 0 ? (
                 <ParticipantCertificateCard
                   participant={currentUser}
                   eventInfo={eventInfo}
                 />
+              ) : activeView === 'attendance' ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between px-1">
+                    <div>
+                      <p className="text-xs font-extrabold text-slate-900">
+                        Kehadiran Tercatat ({participantAttendances.length} kegiatan)
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Tersinkronisasi otomatis dengan nomor registrasi Anda
+                      </p>
+                    </div>
+                  </div>
+
+                  {participantAttendances.length === 0 ? (
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-6 text-center space-y-1.5">
+                      <ClipboardCheck className="w-7 h-7 text-slate-400 mx-auto" />
+                      <p className="text-xs font-bold text-slate-700">
+                        Belum ada riwayat absensi ruangan tercatat
+                      </p>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        Data kehadiran akan muncul di sini setelah panitia mengimpor dan menyinkronkan absensi ruangan.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-[340px] overflow-y-auto pr-0.5">
+                      {participantAttendances.map((item) => {
+                        const statusLabel = item.status || 'Hadir';
+                        const statusClass =
+                          item.status === 'Terlambat'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : item.status === 'Izin'
+                              ? 'bg-sky-50 text-sky-800 border-sky-200'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200';
+                        return (
+                          <div
+                            key={item.id}
+                            className="p-3.5 rounded-2xl border border-slate-200/90 bg-white space-y-1.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-xs font-bold text-slate-900 leading-snug">
+                                {item.sessionTitle}
+                              </p>
+                              <span
+                                className={`shrink-0 px-2 py-0.5 rounded-md border text-[10px] font-bold ${statusClass}`}
+                              >
+                                {statusLabel}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                              <span className="inline-flex items-center gap-1">
+                                <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
+                                <span>
+                                  {item.room}
+                                  {item.day ? ` · ${item.day}` : ''}
+                                </span>
+                              </span>
+                              <span className="inline-flex items-center gap-1 tabular-nums">
+                                <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                                <span>
+                                  {item.attendanceDate ? `${item.attendanceDate} · ` : ''}
+                                  {item.checkInTime}
+                                </span>
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <ParticipantIdentityCard
                   participant={currentUser}

@@ -40,12 +40,14 @@ import {
   Image as ImageIcon,
   Link as LinkIcon,
   QrCode,
-  Award
+  Award,
+  ClipboardCheck
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { compareRundownItemsByTime, sortSessionsChronologically } from '../utils/sessionSorting';
-import { Speaker, Session, Exhibitor, Room, Participant, SymposiumInfo, BroadcastNotification, AttendanceRecord, WorkshopRundownItem, PresentationMaterial, AutoSessionReminderConfig } from '../types';
+import { Speaker, Session, Exhibitor, Room, Participant, SymposiumInfo, BroadcastNotification, AttendanceRecord, RoomAttendanceRecord, WorkshopRundownItem, PresentationMaterial, AutoSessionReminderConfig } from '../types';
 import { AdminParticipantsManager } from './admin/AdminParticipantsManager';
+import { AdminRoomAttendanceManager } from './admin/AdminRoomAttendanceManager';
 import { SessionImportExportModal } from './admin/SessionImportExportModal';
 import { AdminEventSettings } from './admin/AdminEventSettings';
 import { AdminBroadcastManager } from './admin/AdminBroadcastManager';
@@ -63,7 +65,7 @@ import {
   MUNAS_ADHPHKI_EVENT_INFO 
 } from '../data/munasAdhphkiData';
 
-type AdminTab = 'analytics' | 'ai_pdf' | 'event' | 'certificates' | 'broadcast' | 'speakers' | 'symposium' | 'workshop' | 'abstracts' | 'pameran' | 'ruangan' | 'participants';
+type AdminTab = 'analytics' | 'ai_pdf' | 'event' | 'certificates' | 'broadcast' | 'speakers' | 'symposium' | 'workshop' | 'abstracts' | 'pameran' | 'ruangan' | 'participants' | 'attendance';
 
 interface AdminPageViewProps {
   eventInfo: SymposiumInfo;
@@ -87,6 +89,8 @@ interface AdminPageViewProps {
   onClearActiveBroadcast: () => void;
   activeBroadcast: BroadcastNotification | null;
   attendances?: AttendanceRecord[];
+  roomAttendances?: RoomAttendanceRecord[];
+  onSaveRoomAttendances?: (records: RoomAttendanceRecord[]) => void;
   bookmarks?: string[];
   firebaseUser?: FirebaseUser | null;
   isCloudAdmin?: boolean;
@@ -136,6 +140,8 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
   onClearActiveBroadcast,
   activeBroadcast,
   attendances = [],
+  roomAttendances = [],
+  onSaveRoomAttendances,
   bookmarks = [],
   firebaseUser = null,
   isCloudAdmin = false,
@@ -1509,6 +1515,22 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
               </span>
             </button>
 
+            <button
+              id="admin-tab-attendance"
+              onClick={() => { setActiveAdminTab('attendance'); setSearchTerm(''); }}
+              className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 whitespace-nowrap transition-all ${
+                activeAdminTab === 'attendance'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'bg-slate-900 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              <ClipboardCheck className="w-4 h-4 text-teal-300" />
+              <span>Absensi Ruangan</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/20 font-black tabular-nums">
+                {roomAttendances.length}
+              </span>
+            </button>
+
           </div>
         </div>
       </header>
@@ -1523,11 +1545,19 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
           <AdminAnalyticsDashboard
             sessions={sessions}
             participants={participants}
+            rooms={rooms}
+            roomAttendances={roomAttendances}
             attendances={attendances}
             bookmarks={bookmarks}
+            isCloudAdmin={isCloudAdmin}
+            lastCloudSyncedAt={lastCloudSyncedAt}
             onShowToast={showToast}
             onNavigateToSessionTab={(type) => {
               setActiveAdminTab(type as AdminTab);
+              setSearchTerm('');
+            }}
+            onNavigateToAttendanceTab={() => {
+              setActiveAdminTab('attendance');
               setSearchTerm('');
             }}
           />
@@ -1611,6 +1641,25 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
             onShowToast={showToast}
             eventInfo={eventInfo}
             sessions={sessions}
+            isCloudAdmin={isCloudAdmin}
+            isCloudSyncing={isCloudSyncing}
+            onForceCloudSync={onForceCloudSync}
+            onCloudAdminSignIn={onCloudSignInAndSyncParticipants || onCloudAdminSignIn}
+          />
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* SECTION 0.5: IMPORT & SINKRONISASI ABSENSI RUANGAN */}
+        {/* ------------------------------------------------------------- */}
+        {activeAdminTab === 'attendance' && (
+          <AdminRoomAttendanceManager
+            records={roomAttendances}
+            onRecordsChange={(nextRecords) => onSaveRoomAttendances?.(nextRecords)}
+            sessions={sessions}
+            rooms={rooms}
+            participants={participants}
+            eventInfo={eventInfo}
+            onShowToast={showToast}
             isCloudAdmin={isCloudAdmin}
             isCloudSyncing={isCloudSyncing}
             onForceCloudSync={onForceCloudSync}

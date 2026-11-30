@@ -373,6 +373,49 @@
         "updatedBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "templateKey", "templateLabel", "category", "templateUrl", "isPublished", "updatedAt"]
+    },
+    "RoomAttendance": {
+      "title": "RoomAttendance",
+      "description": "Imported or manually logged room attendance record per session synchronized with participant registration numbers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionTitle": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "day": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "room": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "registrationNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "participantId": { "type": "string", "maxLength": 128 },
+        "participantName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "participantInstitution": { "type": "string", "maxLength": 200 },
+        "participantRole": { "type": "string", "maxLength": 100 },
+        "participantTicketType": { "type": "string", "maxLength": 120 },
+        "badgeId": { "type": "string", "maxLength": 80 },
+        "attendanceDate": { "type": "string", "maxLength": 40 },
+        "checkInTime": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["Hadir", "Terlambat", "Izin"] },
+        "syncStatus": { "type": "string", "enum": ["synced", "unmatched"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "source": { "type": "string", "enum": ["import", "manual"] },
+        "importedAt": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionId", "sessionTitle", "day", "room", "registrationNumber", "participantName", "checkInTime", "status", "syncStatus", "importedAt", "updatedAt"]
+    },
+    "ParticipantAttendanceSummary": {
+      "title": "ParticipantAttendanceSummary",
+      "description": "Non-PII single-document attendance summary keyed by normalized registration number for participant self-lookup.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "registrationNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "participantName": { "type": "string", "maxLength": 180 },
+        "totalAttended": { "type": "number" },
+        "records": { "type": "array" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "registrationNumber", "totalAttended", "records", "isActive", "updatedAt"]
     }
   },
   "firestore": {
@@ -427,6 +470,14 @@
     "/registrant_directory/{lookupId}": {
       "schema": { "$ref": "#/entities/RegistrantDirectoryEntry" },
       "description": "Non-PII single-document lookup directory keyed by Id_registrant."
+    },
+    "/room_attendances/{recordId}": {
+      "schema": { "$ref": "#/entities/RoomAttendance" },
+      "description": "Admin-managed room attendance records per activity synchronized with participant registration numbers."
+    },
+    "/participant_attendance_summaries/{lookupId}": {
+      "schema": { "$ref": "#/entities/ParticipantAttendanceSummary" },
+      "description": "Non-PII single-document attendance history lookup keyed by normalized participant registration number."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

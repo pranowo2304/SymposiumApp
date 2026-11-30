@@ -226,6 +226,42 @@ export interface AttendanceRecord {
   day: string;
 }
 
+export type RoomAttendanceStatus = 'Hadir' | 'Terlambat' | 'Izin';
+export type RoomAttendanceSyncStatus = 'synced' | 'unmatched';
+
+export interface RoomAttendanceRecord {
+  id: string;
+  sessionId: string;
+  sessionTitle: string;
+  day: string;
+  room: string;
+  registrationNumber: string;
+  participantId?: string;
+  participantName: string;
+  participantInstitution?: string;
+  participantRole?: string;
+  participantTicketType?: string;
+  badgeId?: string;
+  attendanceDate?: string;
+  checkInTime: string;
+  status: RoomAttendanceStatus;
+  syncStatus: RoomAttendanceSyncStatus;
+  notes?: string;
+  source?: 'import' | 'manual';
+  importedAt: string;
+}
+
+export interface ParticipantAttendanceEntry {
+  id: string;
+  sessionId: string;
+  sessionTitle: string;
+  day: string;
+  room: string;
+  attendanceDate?: string;
+  checkInTime: string;
+  status: RoomAttendanceStatus;
+}
+
 export interface Exhibitor {
   id: string;
   name: string;

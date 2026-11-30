@@ -32,6 +32,8 @@ import type {
   Participant,
   BroadcastNotification,
   AttendanceRecord,
+  RoomAttendanceRecord,
+  ParticipantAttendanceEntry,
   ChatMessage,
   PresentationMaterial,
   WorkshopIdentityCardTemplate,
@@ -49,6 +51,7 @@ import {
 } from '../utils/presentationPdfStorage';
 import { normalizeIdentityCardLayout } from '../utils/identityCardLayout';
 import { normalizeCertificateLayout } from '../utils/certificateTemplates';
+import { normalizeAttendanceRoomName } from '../utils/roomAttendance';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'pranowo.tfc@gmail.com';
 
@@ -2328,4 +2331,314 @@ export async function syncLocalPdfMaterialsToFirestore(sessions: Session[]): Pro
     }
   }
 }
+
+// ============================================================================
+// Room Attendance Records (Admin Sync + Participant Single-Doc Summary Lookup)
+// ============================================================================
+
+const VALID_ROOM_ATTENDANCE_STATUSES = ['Hadir', 'Terlambat', 'Izin'] as const;
+const VALID_ROOM_ATTENDANCE_SYNC_STATUSES = ['synced', 'unmatched'] as const;
+const VALID_ROOM_ATTENDANCE_SOURCES = ['import', 'manual'] as const;
+
+function sanitizeRoomAttendancePayload(record: RoomAttendanceRecord) {
+  const docId = toFirestoreDocId(
+    record.id || `${record.sessionId}_${record.registrationNumber}`,
+    'att'
+  );
+  const safeSessionId = toFirestoreDocId(record.sessionId, 'session');
+  const status = VALID_ROOM_ATTENDANCE_STATUSES.includes(record.status as any)
+    ? record.status
+    : 'Hadir';
+  const syncStatus = VALID_ROOM_ATTENDANCE_SYNC_STATUSES.includes(record.syncStatus as any)
+    ? record.syncStatus
+    : 'unmatched';
+  const source = VALID_ROOM_ATTENDANCE_SOURCES.includes(record.source as any)
+    ? record.source
+    : 'import';
+
+  const data: Record<string, any> = {
+    id: docId,
+    sessionId: safeSessionId,
+    sessionTitle: clampStr(record.sessionTitle, 300, 'Kegiatan Simposium'),
+    day: clampStr(record.day, 80, 'Hari I'),
+    room: clampStr(normalizeAttendanceRoomName(record.room), 120, 'Ruangan Utama'),
+    registrationNumber: clampStr(record.registrationNumber, 80, 'REG'),
+    participantName: clampStr(record.participantName, 180, 'Peserta'),
+    participantInstitution: clampStr(record.participantInstitution, 200),
+    participantRole: clampStr(record.participantRole, 100),
+    participantTicketType: clampStr(record.participantTicketType, 120),
+    badgeId: clampStr(record.badgeId || record.registrationNumber, 80),
+    ...(record.attendanceDate && record.attendanceDate.trim()
+      ? { attendanceDate: clampStr(record.attendanceDate, 40) }
+      : {}),
+    checkInTime: clampStr(record.checkInTime, 60, '-'),
+    status,
+    syncStatus,
+    notes: clampStr(record.notes, 300),
+    source,
+    importedAt: clampStr(record.importedAt, 60, new Date().toISOString()),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (record.participantId && record.participantId.trim()) {
+    data.participantId = clampStr(record.participantId, 128);
+  }
+
+  return { docId, data };
+}
+
+function buildParticipantAttendanceSummaries(
+  records: RoomAttendanceRecord[]
+): Array<{ lookupId: string; data: Record<string, any> }> {
+  const grouped = new Map<
+    string,
+    {
+      registrationNumber: string;
+      participantName: string;
+      entries: ParticipantAttendanceEntry[];
+    }
+  >();
+
+  for (const rec of records) {
+    const rawKeys = new Set<string>();
+    if (rec.registrationNumber?.trim()) rawKeys.add(rec.registrationNumber.trim());
+    if (rec.badgeId?.trim()) rawKeys.add(rec.badgeId.trim());
+
+    for (const rawKey of rawKeys) {
+      const lookupId = toFirestoreDocId(rawKey.toUpperCase(), 'reg');
+      const entry: ParticipantAttendanceEntry = {
+        id: toFirestoreDocId(rec.id, 'att'),
+        sessionId: toFirestoreDocId(rec.sessionId, 'session'),
+        sessionTitle: clampStr(rec.sessionTitle, 300, 'Kegiatan'),
+        day: clampStr(rec.day, 80, 'Hari I'),
+        room: clampStr(normalizeAttendanceRoomName(rec.room), 120, 'Ruangan'),
+        ...(rec.attendanceDate && rec.attendanceDate.trim()
+          ? { attendanceDate: clampStr(rec.attendanceDate, 40) }
+          : {}),
+        checkInTime: clampStr(rec.checkInTime, 60, '-'),
+        status: VALID_ROOM_ATTENDANCE_STATUSES.includes(rec.status as any) ? rec.status : 'Hadir',
+      };
+
+      const bucket = grouped.get(lookupId);
+      if (bucket) {
+        if (!bucket.entries.some((e) => e.id === entry.id) && bucket.entries.length < 100) {
+          bucket.entries.push(entry);
+        }
+        if (rec.syncStatus === 'synced' && rec.participantName) {
+          bucket.participantName = clampStr(rec.participantName, 180);
+        }
+      } else {
+        grouped.set(lookupId, {
+          registrationNumber: clampStr(rec.registrationNumber || rawKey, 80),
+          participantName: clampStr(rec.participantName, 180),
+          entries: [entry],
+        });
+      }
+    }
+  }
+
+  const summaries: Array<{ lookupId: string; data: Record<string, any> }> = [];
+  for (const [lookupId, bucket] of grouped.entries()) {
+    summaries.push({
+      lookupId,
+      data: {
+        id: lookupId,
+        registrationNumber: bucket.registrationNumber,
+        participantName: bucket.participantName,
+        totalAttended: bucket.entries.length,
+        records: bucket.entries.slice(0, 100),
+        isActive: true,
+        updatedAt: serverTimestamp(),
+      },
+    });
+  }
+  return summaries;
+}
+
+async function executeSyncRoomAttendancesToFirestore(
+  records: RoomAttendanceRecord[]
+): Promise<void> {
+  if (isCloudWriteQuotaExhausted()) {
+    throw createQuotaExceededError();
+  }
+
+  const existingDocsMap = new Map<string, Record<string, any>>();
+  try {
+    const snap = await getDocs(collection(db, 'room_attendances'));
+    snap.docs.forEach((d) => {
+      existingDocsMap.set(d.id, d.data() as Record<string, any>);
+    });
+  } catch (error) {
+    markQuotaErrorIfNeeded(error);
+    handleFirestoreError(error, OperationType.LIST, 'room_attendances');
+  }
+
+  const targetIds = new Set<string>();
+  const setOps: Array<{ type: 'set'; ref: ReturnType<typeof doc>; data: any }> = [];
+  const deleteOps: Array<{ type: 'delete'; ref: ReturnType<typeof doc> }> = [];
+
+  for (const rec of records) {
+    const { docId, data } = sanitizeRoomAttendancePayload(rec);
+    if (targetIds.has(docId)) continue;
+    targetIds.add(docId);
+
+    const existingRaw = existingDocsMap.get(docId);
+    if (!isDocDataEqual(existingRaw, data)) {
+      setOps.push({ type: 'set', ref: doc(db, 'room_attendances', docId), data });
+    }
+  }
+
+  for (const oldId of existingDocsMap.keys()) {
+    if (!targetIds.has(oldId)) {
+      deleteOps.push({ type: 'delete', ref: doc(db, 'room_attendances', oldId) });
+    }
+  }
+
+  if (deleteOps.length > 0) {
+    await commitBatchOps(deleteOps, 'room_attendances/delete');
+  }
+  if (setOps.length > 0) {
+    await commitBatchOps(setOps, 'room_attendances');
+  }
+
+  // Diff-only sync for non-PII per-participant attendance summary docs
+  if (cloudWriteQuotaExhausted) return;
+  try {
+    const existingSumSnap = await getDocs(collection(db, 'participant_attendance_summaries'));
+    const existingSumMap = new Map<string, Record<string, any>>();
+    existingSumSnap.docs.forEach((d) => {
+      existingSumMap.set(d.id, d.data() as Record<string, any>);
+    });
+
+    const summaries = buildParticipantAttendanceSummaries(records);
+    const targetSumIds = new Set<string>();
+    const sumSetOps: Array<{ type: 'set'; ref: ReturnType<typeof doc>; data: any }> = [];
+    const sumDeleteOps: Array<{ type: 'delete'; ref: ReturnType<typeof doc> }> = [];
+
+    for (const s of summaries) {
+      targetSumIds.add(s.lookupId);
+      const prevSum = existingSumMap.get(s.lookupId);
+      if (!isDocDataEqual(prevSum, s.data)) {
+        sumSetOps.push({
+          type: 'set',
+          ref: doc(db, 'participant_attendance_summaries', s.lookupId),
+          data: s.data,
+        });
+      }
+    }
+
+    for (const oldSumId of existingSumMap.keys()) {
+      if (!targetSumIds.has(oldSumId)) {
+        sumDeleteOps.push({
+          type: 'delete',
+          ref: doc(db, 'participant_attendance_summaries', oldSumId),
+        });
+      }
+    }
+
+    if (sumDeleteOps.length > 0) {
+      await commitBatchOps(sumDeleteOps, 'participant_attendance_summaries/delete');
+    }
+    if (sumSetOps.length > 0) {
+      await commitBatchOps(sumSetOps, 'participant_attendance_summaries');
+    }
+  } catch (error) {
+    markQuotaErrorIfNeeded(error);
+    console.warn('Participant attendance summary sync skipped or failed:', error);
+  }
+}
+
+export function syncRoomAttendancesToFirestore(
+  records: RoomAttendanceRecord[]
+): Promise<void> {
+  const snapshotCopy = [...records];
+  const queueKey = 'room_attendances';
+
+  return new Promise<void>((resolve, reject) => {
+    const existingPending = pendingCollectionSyncTasks.get(queueKey);
+    if (existingPending) {
+      existingPending.run = () => executeSyncRoomAttendancesToFirestore(snapshotCopy);
+      existingPending.resolvers.push({ resolve, reject });
+    } else {
+      pendingCollectionSyncTasks.set(queueKey, {
+        run: () => executeSyncRoomAttendancesToFirestore(snapshotCopy),
+        resolvers: [{ resolve, reject }],
+      });
+    }
+
+    if (activeCollectionSyncs.has(queueKey)) {
+      return;
+    }
+
+    const drainQueue = async () => {
+      activeCollectionSyncs.add(queueKey);
+      try {
+        while (pendingCollectionSyncTasks.has(queueKey)) {
+          const nextTask = pendingCollectionSyncTasks.get(queueKey)!;
+          pendingCollectionSyncTasks.delete(queueKey);
+          try {
+            await nextTask.run();
+            nextTask.resolvers.forEach((r) => r.resolve());
+          } catch (err) {
+            nextTask.resolvers.forEach((r) => r.reject(err));
+          }
+        }
+      } finally {
+        activeCollectionSyncs.delete(queueKey);
+      }
+    };
+
+    void drainQueue();
+  });
+}
+
+export function subscribeAdminRoomAttendances(
+  onUpdate: (records: RoomAttendanceRecord[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'room_attendances'),
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => {
+        const { updatedAt, ...rest } = d.data() as any;
+        return {
+          ...rest,
+          id: rest.id || d.id,
+        } as RoomAttendanceRecord;
+      });
+      onUpdate(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'room_attendances')
+  );
+}
+
+export function subscribeParticipantAttendanceSummary(
+  rawId: string,
+  onUpdate: (entries: ParticipantAttendanceEntry[]) => void
+): Unsubscribe {
+  const cleaned = (rawId || '').trim();
+  if (!cleaned) return () => {};
+
+  const lookupId = toFirestoreDocId(cleaned.toUpperCase(), 'reg');
+  return onSnapshot(
+    doc(db, 'participant_attendance_summaries', lookupId),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data() as Record<string, any>;
+        if (d.isActive !== false && Array.isArray(d.records)) {
+          const normalizedEntries = (d.records as ParticipantAttendanceEntry[]).map((entry) => ({
+            ...entry,
+            room: normalizeAttendanceRoomName(entry.room) || entry.room,
+          }));
+          onUpdate(normalizedEntries);
+          return;
+        }
+      }
+      onUpdate([]);
+    },
+    () => {
+      // Gracefully ignore offline/lookup errors
+    }
+  );
+}
+
 

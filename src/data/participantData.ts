@@ -156,7 +156,7 @@ export function saveStoredParticipants(participants: Participant[]): void {
 const ID_REGISTRANT_KEY_REGEX =
   /^(id[_\s-]*registran|id[_\s-]*registrant|registrant[_\s-]*id|registrant|registration[_\s-]*id|reg[_\s-]*id|no\.?\s?registrasi|kode\s?registrasi|id[_\s-]*pendaftaran|id[_\s-]*peserta|kode[_\s-]*peserta)$/i;
 
-function isIdRegistrantFieldKey(key: string): boolean {
+export function isIdRegistrantFieldKey(key: string): boolean {
   const normalized = (key || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (normalized === 'id' || normalized === 'no' || normalized === '#') return false;
   return (

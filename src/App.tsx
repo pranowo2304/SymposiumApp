@@ -25,6 +25,9 @@ import {
   saveBroadcastToFirestore,
   clearBroadcastInFirestore,
   syncParticipantsToFirestore,
+  syncRoomAttendancesToFirestore,
+  subscribeAdminRoomAttendances,
+  subscribeParticipantAttendanceSummary,
   syncLocalPdfMaterialsToFirestore,
   ensureRegistrantDirectorySynced,
   lookupOwnParticipantByEmailInFirestore,
@@ -72,7 +75,25 @@ import {
   isParticipantSessionLoggedIn,
   setParticipantSessionLoggedIn,
 } from './data/participantData';
-import { Session, Speaker, Exhibitor, Room, Participant, SymposiumInfo, BroadcastNotification } from './types';
+import {
+  Session,
+  Speaker,
+  Exhibitor,
+  Room,
+  Participant,
+  SymposiumInfo,
+  BroadcastNotification,
+  RoomAttendanceRecord,
+  ParticipantAttendanceEntry,
+} from './types';
+import {
+  getStoredRoomAttendances,
+  saveStoredRoomAttendances,
+  migrateRoomAttendanceRoomNames,
+  syncRoomAttendancesWithParticipants,
+  toAnalyticsAttendanceRecords,
+  getLocalParticipantRoomAttendances,
+} from './utils/roomAttendance';
 import { TAB_HASH_ORDER, parseTabFromHash, syncTabToUrlHash } from './utils/hashRouter';
 import { Sparkles, Lock } from 'lucide-react';
 
@@ -85,6 +106,7 @@ const DIRTY_LOCAL_KEYS = {
   exhibitors: 'simposium_exhibitors_dirty_local_v1',
   rooms: 'simposium_rooms_dirty_local_v1',
   participants: 'simposium_participants_dirty_local_v1',
+  roomAttendances: 'simposium_room_attendances_dirty_local_v1',
 } as const;
 
 type DirtyCollectionKey = keyof typeof DIRTY_LOCAL_KEYS;
@@ -96,6 +118,7 @@ const DIRTY_COLLECTION_LABELS: Record<DirtyCollectionKey, string> = {
   exhibitors: 'Pameran',
   rooms: 'Ruangan',
   participants: 'Data Peserta',
+  roomAttendances: 'Absensi Ruangan',
 };
 
 function isDirtyLocal(key: DirtyCollectionKey): boolean {
@@ -457,23 +480,32 @@ export default function App() {
     syncAppIconWithEventLogo(eventInfo);
   }, [eventInfo]);
 
+  // Room Attendance records (imported per session/room & synced with participant registration numbers)
+  const [roomAttendances, setRoomAttendances] = useState<RoomAttendanceRecord[]>(() =>
+    getStoredRoomAttendances()
+  );
+  const [cloudParticipantAttendances, setCloudParticipantAttendances] = useState<
+    ParticipantAttendanceEntry[] | null
+  >(null);
+
   // Tracks active in-flight Firestore mutations per collection so intermediate onSnapshot echoes
   // never roll back rapid deletions, edits, or multi-batch Excel imports before cloud commit finishes.
   const inFlightCloudSyncRef = useRef<
-    Record<'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants', number>
+    Record<'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants' | 'roomAttendances', number>
   >({
     sessions: 0,
     speakers: 0,
     exhibitors: 0,
     rooms: 0,
     participants: 0,
+    roomAttendances: 0,
   });
 
   const QUOTA_EXCEEDED_TOAST =
     'Kuota tulis harian gratis Cloud Firestore habis (reset otomatis besok). Data Anda tetap aman tersimpan di perangkat ini.';
 
   const runTrackedCatalogSync = (
-    key: 'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants',
+    key: 'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants' | 'roomAttendances',
     syncFn: () => Promise<void>,
     errorToast: string
   ) => {
@@ -700,6 +732,22 @@ export default function App() {
     }
   };
 
+  // Room Attendance Management Handler
+  const handleSaveRoomAttendances = (newRecords: RoomAttendanceRecord[]) => {
+    setRoomAttendances(newRecords);
+    saveStoredRoomAttendances(newRecords);
+    if (isCloudAdmin) {
+      runTrackedCatalogSync(
+        'roomAttendances',
+        () => syncRoomAttendancesToFirestore(newRecords),
+        'Data absensi ruangan tersimpan lokal, namun gagal sinkron ke Cloud Database.'
+      );
+    } else {
+      markDirtyAndRefresh('roomAttendances');
+      setCloudSyncError('Data absensi ruangan belum terkirim ke Cloud. Silakan hubungkan akun Google Admin.');
+    }
+  };
+
   // Participant Management Handlers
   const handleSaveParticipants = (newParticipants: Participant[]) => {
     setParticipants(newParticipants);
@@ -713,6 +761,14 @@ export default function App() {
     } else {
       markDirtyAndRefresh('participants');
       setCloudSyncError('Data peserta belum terkirim ke Cloud. Silakan hubungkan akun Google Admin.');
+    }
+
+    // Automatically re-sync existing room attendance rows whenever participant registration records change
+    if (roomAttendances.length > 0) {
+      const resynced = syncRoomAttendancesWithParticipants(roomAttendances, newParticipants);
+      if (resynced.changed) {
+        handleSaveRoomAttendances(resynced.records);
+      }
     }
   };
 
@@ -814,6 +870,7 @@ export default function App() {
     exhibitors,
     rooms,
     participants,
+    roomAttendances,
   });
   latestCatalogRef.current = {
     eventInfo,
@@ -822,6 +879,7 @@ export default function App() {
     exhibitors,
     rooms,
     participants,
+    roomAttendances,
   };
 
   const lastBroadcastTimestampRef = useRef<number | null>(activeBroadcast?.timestamp ?? null);
@@ -911,6 +969,19 @@ export default function App() {
                   syncedLabels.push('Ruangan');
                 } finally {
                   inFlightCloudSyncRef.current.rooms = Math.max(0, inFlightCloudSyncRef.current.rooms - 1);
+                }
+              }
+              if (isDirtyLocal('roomAttendances')) {
+                inFlightCloudSyncRef.current.roomAttendances += 1;
+                try {
+                  await syncRoomAttendancesToFirestore(latestCatalogRef.current.roomAttendances);
+                  clearDirtyAndRefresh('roomAttendances');
+                  syncedLabels.push('Absensi Ruangan');
+                } finally {
+                  inFlightCloudSyncRef.current.roomAttendances = Math.max(
+                    0,
+                    inFlightCloudSyncRef.current.roomAttendances - 1
+                  );
                 }
               }
               if (syncedLabels.length > 0) {
@@ -1216,13 +1287,77 @@ export default function App() {
     return () => unsubscribePrivate();
   }, [authReady, firebaseUser?.uid, firebaseUser?.email, isCloudAdmin]);
 
+  const pendingLocalRoomAttendancePushRef = useRef<boolean>(false);
+
+  // 3.5. Admin Real-time Room Attendance Subscription
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isCloudAdmin) return;
+
+    const unsubscribeRoomAttendances = subscribeAdminRoomAttendances((cloudRecords) => {
+      if (
+        pendingLocalRoomAttendancePushRef.current ||
+        inFlightCloudSyncRef.current.roomAttendances > 0
+      ) {
+        return;
+      }
+
+      if (isDirtyLocal('roomAttendances')) {
+        if (isCloudWriteQuotaExhausted()) return;
+        const localToPush = [...latestCatalogRef.current.roomAttendances];
+        pendingLocalRoomAttendancePushRef.current = true;
+        inFlightCloudSyncRef.current.roomAttendances += 1;
+        syncRoomAttendancesToFirestore(localToPush)
+          .then(() => {
+            clearDirtyAndRefresh('roomAttendances');
+            markCloudSyncSuccess();
+            showToast(`${localToPush.length} data absensi ruangan lokal disinkronkan ke Cloud!`);
+          })
+          .catch((err) => {
+            console.error('Auto-push local room attendances failed:', err);
+            const msg = isFirestoreQuotaError(err)
+              ? QUOTA_EXCEEDED_TOAST
+              : 'Gagal mengirim data absensi ruangan lokal ke Cloud Database.';
+            setCloudSyncError(msg);
+          })
+          .finally(() => {
+            pendingLocalRoomAttendancePushRef.current = false;
+            inFlightCloudSyncRef.current.roomAttendances = Math.max(
+              0,
+              inFlightCloudSyncRef.current.roomAttendances - 1
+            );
+          });
+        return;
+      }
+
+      const migrated = migrateRoomAttendanceRoomNames(cloudRecords);
+      setRoomAttendances(migrated.records);
+      saveStoredRoomAttendances(migrated.records);
+
+      if (migrated.changed && !isCloudWriteQuotaExhausted()) {
+        runTrackedCatalogSync(
+          'roomAttendances',
+          () => syncRoomAttendancesToFirestore(migrated.records),
+          'Nama ruangan absensi diperbarui lokal ke Bima, namun gagal sinkron ke Cloud Database.'
+        );
+        showToast(
+          `${migrated.updatedCount} data absensi ruangan Antareja otomatis diperbarui menjadi Bima.`
+        );
+      }
+    });
+
+    return () => unsubscribeRoomAttendances();
+  }, [authReady, firebaseUser?.uid, isCloudAdmin]);
+
   // 4. Real-time Firestore Connection for Logged-in Participant (Id_registrant)
   const loggedInIdRegistrant = isParticipantLoggedIn
     ? extractParticipantIdRegistrant(currentUser)
     : '';
 
   useEffect(() => {
-    if (!isParticipantLoggedIn || !loggedInIdRegistrant) return;
+    if (!isParticipantLoggedIn || !loggedInIdRegistrant) {
+      setCloudParticipantAttendances(null);
+      return;
+    }
 
     const unsubscribeParticipantDoc = subscribeParticipantByIdRegistrantInFirestore(
       loggedInIdRegistrant,
@@ -1251,8 +1386,27 @@ export default function App() {
       }
     );
 
-    return () => unsubscribeParticipantDoc();
+    const unsubscribeAttendanceSummary = subscribeParticipantAttendanceSummary(
+      loggedInIdRegistrant,
+      (entries) => {
+        setCloudParticipantAttendances(entries);
+      }
+    );
+
+    return () => {
+      unsubscribeParticipantDoc();
+      unsubscribeAttendanceSummary();
+    };
   }, [isParticipantLoggedIn, loggedInIdRegistrant]);
+
+  const activeParticipantAttendances: ParticipantAttendanceEntry[] = React.useMemo(() => {
+    if (!isParticipantLoggedIn) return [];
+    const localEntries = getLocalParticipantRoomAttendances(currentUser, roomAttendances);
+    if (cloudParticipantAttendances && cloudParticipantAttendances.length > 0) {
+      return cloudParticipantAttendances;
+    }
+    return localEntries;
+  }, [isParticipantLoggedIn, currentUser, roomAttendances, cloudParticipantAttendances]);
 
   // 5. Auto-login Participant via URL QR/Link (?id_registrant=... or ?registrant=...)
   useEffect(() => {
@@ -1296,13 +1450,9 @@ export default function App() {
     resetCloudWriteQuotaFlag();
     setCloudSyncError(null);
     setIsCloudSyncing(true);
-    const keys: Array<'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants'> = [
-      'sessions',
-      'speakers',
-      'exhibitors',
-      'rooms',
-      'participants',
-    ];
+    const keys: Array<
+      'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants' | 'roomAttendances'
+    > = ['sessions', 'speakers', 'exhibitors', 'rooms', 'participants', 'roomAttendances'];
     keys.forEach((k) => {
       inFlightCloudSyncRef.current[k] += 1;
     });
@@ -1345,6 +1495,11 @@ export default function App() {
         dirtyKey: 'participants',
         label: DIRTY_COLLECTION_LABELS.participants,
         run: () => syncParticipantsToFirestore(participants),
+      },
+      {
+        dirtyKey: 'roomAttendances',
+        label: DIRTY_COLLECTION_LABELS.roomAttendances,
+        run: () => syncRoomAttendancesToFirestore(roomAttendances),
       },
     ];
 
@@ -1442,6 +1597,19 @@ export default function App() {
             inFlightCloudSyncRef.current.rooms = Math.max(0, inFlightCloudSyncRef.current.rooms - 1);
           }
         }
+        if (isDirtyLocal('roomAttendances')) {
+          inFlightCloudSyncRef.current.roomAttendances += 1;
+          try {
+            await syncRoomAttendancesToFirestore(latestCatalogRef.current.roomAttendances);
+            clearDirtyAndRefresh('roomAttendances');
+            syncedLabels.push('Absensi Ruangan');
+          } finally {
+            inFlightCloudSyncRef.current.roomAttendances = Math.max(
+              0,
+              inFlightCloudSyncRef.current.roomAttendances - 1
+            );
+          }
+        }
         setIsCloudAdmin(true);
         setIsAdminAuthenticated(true);
         markCloudSyncSuccess();
@@ -1464,7 +1632,9 @@ export default function App() {
 
   const handleCloudSignInAndSyncParticipants = async () => {
     const localSnapshot = [...latestCatalogRef.current.participants];
+    const localAttendanceSnapshot = [...latestCatalogRef.current.roomAttendances];
     pendingLocalParticipantPushRef.current = true;
+    pendingLocalRoomAttendancePushRef.current = true;
     try {
       const user = await signInWithGoogle();
       const { isAdmin } = await ensureUserProfileAndCheckAdmin(user);
@@ -1472,23 +1642,35 @@ export default function App() {
         setIsCloudSyncing(true);
         try {
           await syncParticipantsToFirestore(localSnapshot);
-          try {
-            localStorage.removeItem('simposium_participants_dirty_local_v1');
-          } catch {}
+          clearDirtyAndRefresh('participants');
+          if (localAttendanceSnapshot.length > 0 || isDirtyLocal('roomAttendances')) {
+            await syncRoomAttendancesToFirestore(localAttendanceSnapshot);
+            clearDirtyAndRefresh('roomAttendances');
+          }
           setIsCloudAdmin(true);
           setIsAdminAuthenticated(true);
-          showToast(`Terhubung sebagai ${user.email} & ${localSnapshot.length} data peserta tersinkron ke Cloud!`);
+          markCloudSyncSuccess();
+          showToast(
+            `Terhubung sebagai ${user.email} & ${localSnapshot.length} data peserta${
+              localAttendanceSnapshot.length > 0
+                ? ` + ${localAttendanceSnapshot.length} absensi ruangan`
+                : ''
+            } tersinkron ke Cloud!`
+          );
         } finally {
           pendingLocalParticipantPushRef.current = false;
+          pendingLocalRoomAttendancePushRef.current = false;
           setIsCloudSyncing(false);
         }
       } else {
         pendingLocalParticipantPushRef.current = false;
+        pendingLocalRoomAttendancePushRef.current = false;
         await signOutFirebase();
         showToast(`Akun ${user.email} belum terdaftar sebagai Administrator.`);
       }
     } catch (err: unknown) {
       pendingLocalParticipantPushRef.current = false;
+      pendingLocalRoomAttendancePushRef.current = false;
       const formatted = formatFirebaseAuthError(err);
       if (formatted) {
         showToast(formatted);
@@ -1683,7 +1865,9 @@ export default function App() {
           onSendBroadcast={handleSendBroadcast}
           onClearActiveBroadcast={handleClearActiveBroadcast}
           activeBroadcast={activeBroadcast}
-          attendances={[]}
+          attendances={toAnalyticsAttendanceRecords(roomAttendances)}
+          roomAttendances={roomAttendances}
+          onSaveRoomAttendances={handleSaveRoomAttendances}
           bookmarks={[]}
           firebaseUser={firebaseUser}
           isCloudAdmin={isCloudAdmin}
@@ -1938,6 +2122,7 @@ export default function App() {
               onLogout={handleParticipantLogout}
               onGoogleSignIn={handleParticipantGoogleSignIn}
               eventInfo={eventInfo}
+              participantAttendances={activeParticipantAttendances}
             />
           )}
         </AnimatePresence>

@@ -34,9 +34,6 @@ export const SpeakerDirectory: React.FC<SpeakerDirectoryProps> = ({
               <User className="w-5 h-5 text-amber-600" />
               Direktori Pembicara & Narasumber Simposium
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Daftar pakar kedokteran, konsultan spesialis, dan guru besar yang mengisi materi simposium.
-            </p>
           </div>
 
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 self-start sm:self-auto">

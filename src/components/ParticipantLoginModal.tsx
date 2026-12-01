@@ -15,6 +15,11 @@ import { SYMPOSIUM_INFO } from '../data/symposiumData';
 import { findParticipantByIdRegistrant } from '../data/participantData';
 import { lookupParticipantByIdRegistrantInFirestore } from '../services/firestoreSyncService';
 import { resolveParticipantCertificates } from '../utils/certificateTemplates';
+import {
+  formatAttendanceDateTimeLabel,
+  resolveAttendanceDayFromDate,
+  sortAttendanceChronologically,
+} from '../utils/roomAttendance';
 import { ParticipantIdentityCard } from './ParticipantIdentityCard';
 import { ParticipantCertificateCard } from './ParticipantCertificateCard';
 
@@ -81,16 +86,20 @@ export const ParticipantLoginModal: React.FC<ParticipantLoginModalProps> = ({
 
     setIsLoading(true);
     try {
-      // 1. Check local participants store first for instant reliability
+      // 1. Query authoritative Cloud Registrant Directory first so latest ticketType is always applied
       const localMatch = findParticipantByIdRegistrant(cleaned, participants);
-      // 2. Fallback to authoritative Cloud Registrant Directory
-      const cloudMatch = localMatch ? null : await lookupParticipantByIdRegistrantInFirestore(cleaned);
+      const cloudMatch = await lookupParticipantByIdRegistrantInFirestore(cleaned).catch(() => null);
 
-      const resolved = localMatch
-        ? cloudMatch
-          ? { ...localMatch, ...cloudMatch, id: localMatch.id || cloudMatch.id }
-          : localMatch
-        : cloudMatch;
+      const resolved = cloudMatch
+        ? localMatch
+          ? {
+              ...localMatch,
+              ...cloudMatch,
+              id: localMatch.id || cloudMatch.id,
+              email: localMatch.email || cloudMatch.email,
+            }
+          : cloudMatch
+        : localMatch;
 
       if (!resolved) {
         setErrorMsg(
@@ -253,17 +262,6 @@ export const ParticipantLoginModal: React.FC<ParticipantLoginModalProps> = ({
                 />
               ) : activeView === 'attendance' ? (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between px-1">
-                    <div>
-                      <p className="text-xs font-extrabold text-slate-900">
-                        Kehadiran Tercatat ({participantAttendances.length} kegiatan)
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        Tersinkronisasi otomatis dengan nomor registrasi Anda
-                      </p>
-                    </div>
-                  </div>
-
                   {participantAttendances.length === 0 ? (
                     <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-6 text-center space-y-1.5">
                       <ClipboardCheck className="w-7 h-7 text-slate-400 mx-auto" />
@@ -276,7 +274,7 @@ export const ParticipantLoginModal: React.FC<ParticipantLoginModalProps> = ({
                     </div>
                   ) : (
                     <div className="space-y-2 max-h-[340px] overflow-y-auto pr-0.5">
-                      {participantAttendances.map((item) => {
+                      {sortAttendanceChronologically(participantAttendances).map((item) => {
                         const statusLabel = item.status || 'Hadir';
                         const statusClass =
                           item.status === 'Terlambat'
@@ -304,14 +302,22 @@ export const ParticipantLoginModal: React.FC<ParticipantLoginModalProps> = ({
                                 <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
                                 <span>
                                   {item.room}
-                                  {item.day ? ` · ${item.day}` : ''}
+                                  {(() => {
+                                    const displayDay =
+                                      resolveAttendanceDayFromDate(
+                                        item.attendanceDate || item.checkInTime
+                                      ) || item.day;
+                                    return displayDay ? ` · ${displayDay}` : '';
+                                  })()}
                                 </span>
                               </span>
                               <span className="inline-flex items-center gap-1 tabular-nums">
                                 <Clock className="w-3 h-3 text-slate-400 shrink-0" />
                                 <span>
-                                  {item.attendanceDate ? `${item.attendanceDate} · ` : ''}
-                                  {item.checkInTime}
+                                  {formatAttendanceDateTimeLabel(
+                                    item.attendanceDate,
+                                    item.checkInTime
+                                  )}
                                 </span>
                               </span>
                             </div>

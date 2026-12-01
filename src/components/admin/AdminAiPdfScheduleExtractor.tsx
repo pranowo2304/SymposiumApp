@@ -597,7 +597,24 @@ export const AdminAiPdfScheduleExtractor: React.FC<AdminAiPdfScheduleExtractorPr
                 onSaveSessions(MUNAS_SESSIONS);
                 if (onSaveRooms) onSaveRooms(MUNAS_ROOMS);
                 if (onSaveSpeakers) onSaveSpeakers(Object.values(MUNAS_SPEAKERS));
-                if (onSaveEventInfo) onSaveEventInfo(MUNAS_ADHPHKI_EVENT_INFO);
+                if (onSaveEventInfo) {
+                  onSaveEventInfo({
+                    ...MUNAS_ADHPHKI_EVENT_INFO,
+                    logoUrl: eventInfo.logoUrl || MUNAS_ADHPHKI_EVENT_INFO.logoUrl,
+                    themeColor: eventInfo.themeColor || MUNAS_ADHPHKI_EVENT_INFO.themeColor,
+                    customIdentityCardUrl: eventInfo.customIdentityCardUrl,
+                    identityCardLayout: eventInfo.identityCardLayout,
+                    workshopIdentityCardTemplates: eventInfo.workshopIdentityCardTemplates,
+                    certificateTemplates: eventInfo.certificateTemplates,
+                    certificateReleaseStatus: eventInfo.certificateReleaseStatus,
+                    autoSessionReminder: eventInfo.autoSessionReminder,
+                    workshopRundownPdfs: eventInfo.workshopRundownPdfs,
+                    workshopMaterials: eventInfo.workshopMaterials,
+                    contactEmail: eventInfo.contactEmail || MUNAS_ADHPHKI_EVENT_INFO.contactEmail,
+                    contactPhone: eventInfo.contactPhone || MUNAS_ADHPHKI_EVENT_INFO.contactPhone,
+                    websiteUrl: eventInfo.websiteUrl || MUNAS_ADHPHKI_EVENT_INFO.websiteUrl,
+                  });
+                }
                 onShowToast("Jadwal & Master KIVNAHK IV & MUNAS V ADHPHKI (2 Workshop 28 Nov, Ballroom Amartapura A & B, Antareja & Wisanggeni Room) berhasil diterapkan!");
                 if (onNavigateTab) onNavigateTab('symposium');
               }}

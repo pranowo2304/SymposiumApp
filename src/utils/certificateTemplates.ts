@@ -501,29 +501,58 @@ export function resolveParticipantCertificates(
   if (uploadedList.length === 0) return [];
 
   const ticketRaw = (participant.ticketType || '').trim();
-  const ticketLower = ticketRaw.toLowerCase();
+  const ticketStripped = ticketRaw
+    .replace(
+      /(?:tidak|tdk|ga|gak|nggak|bukan|tanpa|non|no|without)\s+(?:ikut\s+|mengikuti\s+|termasuk\s+|ada\s+)?(?:workshop|\bws\b|hands[\s-]*on|wetlab|drylab)[^,+;/|()]*/gi,
+      ' '
+    )
+    .trim();
+  const ticketLower = ticketStripped.toLowerCase();
   const roleLower = (participant.role || '').trim().toLowerCase();
 
   const customParts: string[] = [];
+  let hasAffirmativeWorkshopField = false;
   if (participant.customFields && typeof participant.customFields === 'object') {
     Object.entries(participant.customFields).forEach(([key, val]) => {
-      if (!/workshop|\bws\b|paket|tiket|pass|track/i.test(key)) return;
       const cleaned = String(val ?? '').trim();
-      if (cleaned && !['-', '0', 'no', 'none', 'tidak', 'false', 'n/a'].includes(cleaned.toLowerCase())) {
+      const lowerVal = cleaned.toLowerCase();
+      if (
+        !cleaned ||
+        ['-', '0', 'no', 'none', 'tidak', 'false', 'n/a', 'na', 'belum'].includes(lowerVal) ||
+        /^(?:tidak|tdk|ga|gak|nggak|bukan|tanpa|non|no|none|belum|without)\b/i.test(lowerVal) ||
+        /^(?:hanya\s+)?(?:simposium|symposium|munas)(?:\s+(?:only|saja|full\s*pass))?$/i.test(lowerVal)
+      ) {
+        return;
+      }
+      if (/workshop|\bws\b|hands[\s-]*on|wetlab|drylab/i.test(key)) {
+        hasAffirmativeWorkshopField = true;
+        customParts.push(cleaned);
+      } else if (
+        /(?:paket|tiket|ticket|pass|track)/i.test(key) &&
+        /workshop|\bws\b|hands[\s-]*on|wetlab|drylab|vet\s*nurse|versus|mass\s*hunt|all[\s-]*access/i.test(
+          cleaned
+        )
+      ) {
         customParts.push(cleaned);
       }
     });
   }
 
-  const combinedNormalized = normalizeWords(`${ticketRaw} ${customParts.join(' ')}`);
+  const combinedRaw = `${ticketStripped} ${customParts.join(' ')}`.trim();
+  const combinedLower = combinedRaw.toLowerCase();
+  const combinedNormalized = normalizeWords(combinedRaw);
   const isPrivileged = /(panitia|admin|committee|speaker|pembicara|narasumber|moderator|instruktur|vip)/i.test(roleLower);
-  const isWorkshopFullPass = /workshop\s*full\s*pass|semua\s*workshop|all\s*workshop/i.test(ticketLower);
+  const isWorkshopFullPass = /workshop\s*full\s*pass|semua\s*workshop|all\s*workshop/i.test(combinedLower);
   const hasGenericWorkshop =
-    /workshop|\bws\b|hands[\s-]*on|wetlab|drylab/i.test(ticketLower) || customParts.length > 0;
-  const hasExplicitSymposium = /simposium|symposium|munas|kongres|congress|plenary/i.test(ticketLower);
+    hasAffirmativeWorkshopField ||
+    /workshop|\bws\b|hands[\s-]*on|wetlab|drylab|vet\s*nurse|versus|mass\s*hunt/i.test(combinedLower);
+  const hasExplicitSymposium = /simposium|symposium|munas|kongres|congress|plenary/i.test(combinedLower);
   const isAllAccess =
-    isPrivileged ||
-    /all[\s-]*access|full[\s-]*access|vip|speaker|pembicara|panitia|paket\s*lengkap/i.test(ticketLower);
+    /all[\s-]*access|full[\s-]*access|paket\s*lengkap/i.test(combinedLower) ||
+    (/\bvip\b|\bspeaker\b|\bpembicara\b|\bpanitia\b/i.test(ticketLower) &&
+      !hasGenericWorkshop &&
+      !hasExplicitSymposium) ||
+    (!ticketRaw && isPrivileged);
   const hasSymposium =
     hasExplicitSymposium ||
     isAllAccess ||

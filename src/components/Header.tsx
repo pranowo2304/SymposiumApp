@@ -73,6 +73,7 @@ export const Header: React.FC<HeaderProps> = ({
             {info.logoUrl ? (
               <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-50 border border-slate-200 p-0.5 shrink-0 flex items-center justify-center overflow-hidden shadow-2xs group-hover:border-slate-300 transition-colors">
                 <img
+                  key={info.logoUrl}
                   src={info.logoUrl}
                   alt={info.title}
                   className="w-full h-full object-contain"

@@ -260,6 +260,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             {info.logoUrl ? (
               <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white p-1.5 border border-white/20 shadow-md shrink-0 flex items-center justify-center overflow-hidden">
                 <img
+                  key={info.logoUrl}
                   src={info.logoUrl}
                   alt={info.title}
                   className="w-full h-full object-contain"

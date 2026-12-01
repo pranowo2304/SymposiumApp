@@ -259,10 +259,15 @@ function getWorkshopCorePhrase(workshopLabel: string): string {
 function scoreTicketAgainstWorkshop(normalizedTicket: string, workshopLabel: string): number {
   if (!normalizedTicket) return 0;
   const paddedTicket = ` ${normalizedTicket} `;
+  const compactTicket = normalizedTicket.replace(/\s+/g, '');
   const corePhrase = getWorkshopCorePhrase(workshopLabel);
+  const compactCore = corePhrase.replace(/\s+/g, '');
 
   if (corePhrase.length >= 4 && paddedTicket.includes(` ${corePhrase} `)) {
     return 100 + corePhrase.length;
+  }
+  if (compactCore.length >= 5 && compactTicket.includes(compactCore)) {
+    return 95 + compactCore.length;
   }
 
   const tokens = getDistinctiveWorkshopTokens(workshopLabel);
@@ -272,6 +277,8 @@ function scoreTicketAgainstWorkshop(normalizedTicket: string, workshopLabel: str
   for (const tok of tokens) {
     if (paddedTicket.includes(` ${tok} `)) {
       matchedCount += 1;
+    } else if (tok.length >= 4 && compactTicket.includes(tok)) {
+      matchedCount += 0.85;
     }
   }
 
@@ -280,15 +287,24 @@ function scoreTicketAgainstWorkshop(normalizedTicket: string, workshopLabel: str
   return matchedCount * 10 + (matchedCount / tokens.length) * 5;
 }
 
+function isNegativeFieldVal(val: string): boolean {
+  const lower = val.trim().toLowerCase();
+  if (!lower || NEGATIVE_FIELD_VALUES.has(lower)) return true;
+  if (/^(?:tidak|tdk|ga|gak|nggak|bukan|tanpa|non|no|none|belum|without)\b/i.test(lower)) {
+    return true;
+  }
+  return /^(?:hanya\s+)?(?:simposium|symposium|munas)(?:\s+(?:only|saja|full\s*pass))?$/i.test(lower);
+}
+
 function getCustomFieldWorkshopText(
   customFields: Record<string, string> | undefined
 ): string {
   if (!customFields || typeof customFields !== 'object') return '';
   const values: string[] = [];
   Object.entries(customFields).forEach(([key, rawVal]) => {
-    if (!/workshop|\bws\b|hands[\s-]*on|wetlab|paket|tiket|pass/i.test(key)) return;
+    if (!/workshop|\bws\b|hands[\s-]*on|wetlab|drylab/i.test(key)) return;
     const val = String(rawVal ?? '').trim();
-    if (!NEGATIVE_FIELD_VALUES.has(val.toLowerCase())) {
+    if (!isNegativeFieldVal(val)) {
       values.push(val);
     }
   });
@@ -302,8 +318,8 @@ function checkCustomFieldsForTrack(
   if (!customFields || typeof customFields !== 'object') return false;
   return Object.entries(customFields).some(([key, rawVal]) => {
     if (!pattern.test(key)) return false;
-    const normalizedVal = String(rawVal ?? '').trim().toLowerCase();
-    return !NEGATIVE_FIELD_VALUES.has(normalizedVal);
+    const val = String(rawVal ?? '').trim();
+    return !isNegativeFieldVal(val);
   });
 }
 

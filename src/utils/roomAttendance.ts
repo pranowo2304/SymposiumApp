@@ -60,12 +60,15 @@ export interface RoomAttendancePreviewRow {
   error?: string;
 }
 
+export type RoomAttendanceDuplicateStrategy = 'update' | 'skip' | 'keep_all';
+
 export interface RoomAttendanceImportSummary {
   records: RoomAttendanceRecord[];
   previewRows: RoomAttendancePreviewRow[];
   imported: number;
   updated: number;
   skippedDuplicates: number;
+  intraFileDuplicates: number;
   skippedInvalid: number;
   matchedWithParticipants: number;
   unmatchedCount: number;
@@ -111,6 +114,241 @@ export function migrateRoomAttendanceRoomNames(records: RoomAttendanceRecord[]):
   };
 }
 
+export function stripLeadingDateFromCheckInTime(rawTime?: string): string {
+  const trimmed = String(rawTime || '').trim();
+  if (!trimmed) return '';
+  const stripped = trimmed
+    .replace(
+      /^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4})(?:[T,\s]+)(?=\d{1,2}[:.]\d{2})/i,
+      ''
+    )
+    .trim();
+  return stripped || trimmed;
+}
+
+export function formatAttendanceDateTimeLabel(
+  attendanceDate?: string,
+  checkInTime?: string
+): string {
+  const datePart = String(attendanceDate || '').trim();
+  const rawTime = String(checkInTime || '').trim();
+  if (!datePart) return rawTime || '-';
+  if (!rawTime) return datePart;
+
+  const timeOnly = stripLeadingDateFromCheckInTime(rawTime);
+  const hasClockTime = /\d{1,2}[:.]\d{2}/.test(timeOnly);
+  if (!hasClockTime) {
+    const isoDate = extractIsoDateFromLabel(datePart);
+    const isoTime = extractIsoDateFromLabel(timeOnly);
+    if (timeOnly === datePart || (isoDate && isoTime && isoDate === isoTime)) {
+      return datePart;
+    }
+  }
+  return `${datePart} · ${timeOnly}`;
+}
+
+export function normalizeCheckInTimeForExactDedup(rawTime?: string): string {
+  const cleaned = String(rawTime || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\b(wib|wita|wit)\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const timeMatch = cleaned.match(/(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?(?:\s*(am|pm))?/);
+  if (timeMatch) {
+    const hh = timeMatch[1].padStart(2, '0');
+    const mm = timeMatch[2];
+    const ss = timeMatch[3] && timeMatch[3] !== '00' ? `:${timeMatch[3]}` : '';
+    const mer = timeMatch[4] || '';
+    return `${hh}:${mm}${ss}${mer}`;
+  }
+  return cleaned;
+}
+
+export function makeRoomAttendanceExactTimeKey(
+  registrationNumber: string,
+  room?: string,
+  attendanceDate?: string,
+  checkInTime?: string
+): string {
+  const regPart =
+    normalizeCompactRegistrationKey(registrationNumber) ||
+    normalizeRegistrationKey(registrationNumber);
+  const roomPart = normalizeAttendanceRoomName(room)
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  const datePart = normalizeDateKeyFragment(attendanceDate);
+  const timePart = normalizeCheckInTimeForExactDedup(checkInTime);
+  return `${regPart}::${roomPart}::${datePart}::${timePart}`;
+}
+
+export function deduplicateExactRoomAttendances(records: RoomAttendanceRecord[]): {
+  records: RoomAttendanceRecord[];
+  removedCount: number;
+  duplicateGroupCount: number;
+  changed: boolean;
+} {
+  if (records.length <= 1) {
+    return { records: [...records], removedCount: 0, duplicateGroupCount: 0, changed: false };
+  }
+
+  const scoreRecord = (rec: RoomAttendanceRecord): number => {
+    let score = 0;
+    if (rec.syncStatus === 'synced') score += 4;
+    if (rec.participantId) score += 2;
+    if ((rec.participantInstitution || '').trim()) score += 1;
+    if ((rec.notes || '').trim()) score += 1;
+    return score;
+  };
+
+  const keptList: RoomAttendanceRecord[] = [];
+  const keyToIndex = new Map<string, number>();
+  const duplicatedKeys = new Set<string>();
+  let removedCount = 0;
+
+  for (const rec of records) {
+    const key = makeRoomAttendanceExactTimeKey(
+      rec.registrationNumber,
+      rec.room,
+      rec.attendanceDate || rec.day,
+      rec.checkInTime
+    );
+    const existingIdx = keyToIndex.get(key);
+    if (existingIdx === undefined) {
+      keyToIndex.set(key, keptList.length);
+      keptList.push(rec);
+    } else {
+      removedCount += 1;
+      duplicatedKeys.add(key);
+      if (scoreRecord(rec) > scoreRecord(keptList[existingIdx])) {
+        keptList[existingIdx] = rec;
+      }
+    }
+  }
+
+  return {
+    records: keptList,
+    removedCount,
+    duplicateGroupCount: duplicatedKeys.size,
+    changed: removedCount > 0,
+  };
+}
+
+export function resolveAttendanceDayFromDate(
+  rawDate?: string,
+  sessions?: Session[]
+): string {
+  const iso = extractIsoDateFromLabel(rawDate);
+  if (!iso) return '';
+
+  if (sessions && sessions.length > 0) {
+    const matched = sessions.find((s) => extractIsoDateFromLabel(s.date) === iso);
+    if (matched?.day) return matched.day;
+  }
+
+  const mmdd = iso.slice(5); // MM-DD
+  if (mmdd === '11-28' || mmdd === '10-28') return 'Workshop';
+  if (mmdd === '11-29' || mmdd === '10-29') return 'Hari I';
+  if (mmdd === '11-30' || mmdd === '10-30') return 'Hari II';
+  if (mmdd === '12-01' || mmdd === '11-01') return 'Hari III';
+
+  return '';
+}
+
+function getAttendanceDayOrderRank(dayLabel?: string): number {
+  const lower = String(dayLabel || '').trim().toLowerCase();
+  if (!lower) return 99;
+  if (lower.includes('workshop') || lower.includes('pra') || lower.includes('pre')) return 0;
+  if (/\b(hari\s*iii|hari\s*3|day\s*3)\b/.test(lower)) return 3;
+  if (/\b(hari\s*ii|hari\s*2|day\s*2)\b/.test(lower)) return 2;
+  if (/\b(hari\s*iv|hari\s*4|day\s*4)\b/.test(lower)) return 4;
+  if (/\b(hari\s*i|hari\s*1|day\s*1)\b/.test(lower)) return 1;
+  return 50;
+}
+
+function parseAttendanceTimeSeconds(rawTime?: string): number {
+  const timeOnly = stripLeadingDateFromCheckInTime(rawTime)
+    .toLowerCase()
+    .replace(/\b(wib|wita|wit)\b/g, '')
+    .trim();
+  const match = timeOnly.match(/(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?(?:\s*(am|pm))?/);
+  if (!match) return Number.MAX_SAFE_INTEGER;
+  let hh = Number(match[1]);
+  const mm = Number(match[2]);
+  const ss = match[3] ? Number(match[3]) : 0;
+  const mer = match[4];
+  if (mer === 'pm' && hh < 12) hh += 12;
+  if (mer === 'am' && hh === 12) hh = 0;
+  return hh * 3600 + mm * 60 + ss;
+}
+
+export function sortAttendanceChronologically<
+  T extends {
+    attendanceDate?: string;
+    day?: string;
+    checkInTime?: string;
+    room?: string;
+  }
+>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const aIso = extractIsoDateFromLabel(a.attendanceDate || a.checkInTime);
+    const bIso = extractIsoDateFromLabel(b.attendanceDate || b.checkInTime);
+    if (aIso && bIso && aIso !== bIso) {
+      return aIso.localeCompare(bIso);
+    }
+
+    const aDay = resolveAttendanceDayFromDate(a.attendanceDate || a.checkInTime) || a.day;
+    const bDay = resolveAttendanceDayFromDate(b.attendanceDate || b.checkInTime) || b.day;
+    const aRank = getAttendanceDayOrderRank(aDay);
+    const bRank = getAttendanceDayOrderRank(bDay);
+    if (aRank !== bRank) {
+      return aRank - bRank;
+    }
+
+    if (aIso !== bIso) {
+      return aIso ? -1 : 1;
+    }
+
+    const aSec = parseAttendanceTimeSeconds(a.checkInTime);
+    const bSec = parseAttendanceTimeSeconds(b.checkInTime);
+    if (aSec !== bSec) {
+      return aSec - bSec;
+    }
+
+    return String(a.room || '').localeCompare(String(b.room || ''));
+  });
+}
+
+export function migrateRoomAttendanceDaysByDate(
+  records: RoomAttendanceRecord[],
+  sessions?: Session[]
+): {
+  records: RoomAttendanceRecord[];
+  changed: boolean;
+  updatedCount: number;
+} {
+  let updatedCount = 0;
+  const nextRecords = records.map((rec) => {
+    const resolvedDay = resolveAttendanceDayFromDate(
+      rec.attendanceDate || rec.checkInTime,
+      sessions
+    );
+    if (resolvedDay && resolvedDay !== rec.day) {
+      updatedCount += 1;
+      return { ...rec, day: resolvedDay };
+    }
+    return rec;
+  });
+
+  return {
+    records: nextRecords,
+    changed: updatedCount > 0,
+    updatedCount,
+  };
+}
+
 export function getStoredRoomAttendances(): RoomAttendanceRecord[] {
   try {
     const raw = localStorage.getItem(STORAGE_ROOM_ATTENDANCES_KEY);
@@ -122,10 +360,12 @@ export function getStoredRoomAttendances(): RoomAttendanceRecord[] {
           Boolean(item && typeof item === 'object' && item.id && item.registrationNumber)
       );
       const migrated = migrateRoomAttendanceRoomNames(valid);
-      if (migrated.changed) {
-        saveStoredRoomAttendances(migrated.records);
+      const dayFixed = migrateRoomAttendanceDaysByDate(migrated.records);
+      const deduped = deduplicateExactRoomAttendances(dayFixed.records);
+      if (migrated.changed || dayFixed.changed || deduped.changed) {
+        saveStoredRoomAttendances(deduped.records);
       }
-      return migrated.records;
+      return deduped.records;
     }
     return [];
   } catch {
@@ -133,11 +373,13 @@ export function getStoredRoomAttendances(): RoomAttendanceRecord[] {
   }
 }
 
-export function saveStoredRoomAttendances(records: RoomAttendanceRecord[]): void {
+export function saveStoredRoomAttendances(records: RoomAttendanceRecord[]): boolean {
   try {
     localStorage.setItem(STORAGE_ROOM_ATTENDANCES_KEY, JSON.stringify(records));
+    return true;
   } catch (err) {
     console.error('Failed saving room attendances locally:', err);
+    return false;
   }
 }
 
@@ -242,23 +484,162 @@ export function normalizeAttendanceDateValue(raw?: string): string {
   return cleaned.slice(0, 40);
 }
 
-export function makeRoomAttendanceRecordId(sessionId: string, registrationNumber: string): string {
+const MONTH_NAME_TO_NUMBER: Record<string, number> = {
+  januari: 1,
+  jan: 1,
+  january: 1,
+  februari: 2,
+  feb: 2,
+  february: 2,
+  maret: 3,
+  mar: 3,
+  march: 3,
+  april: 4,
+  apr: 4,
+  mei: 5,
+  may: 5,
+  juni: 6,
+  jun: 6,
+  june: 6,
+  juli: 7,
+  jul: 7,
+  july: 7,
+  agustus: 8,
+  agt: 8,
+  agu: 8,
+  aug: 8,
+  august: 8,
+  september: 9,
+  sep: 9,
+  sept: 9,
+  oktober: 10,
+  okt: 10,
+  oct: 10,
+  october: 10,
+  november: 11,
+  nov: 11,
+  desember: 12,
+  des: 12,
+  dec: 12,
+  december: 12,
+};
+
+/**
+ * Extracts canonical YYYY-MM-DD from either an Excel date value or Indonesian/English labels
+ * such as "Senin, 30 November 2026" or "30/11/2026" or "2026-11-30".
+ */
+export function extractIsoDateFromLabel(raw?: string): string {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return '';
+
+  const normalized = normalizeAttendanceDateValue(cleaned);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
+    return normalized;
+  }
+
+  const textDateMatch = cleaned.match(/(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})/);
+  if (textDateMatch) {
+    const dayNum = Number(textDateMatch[1]);
+    const monthKey = textDateMatch[2].toLowerCase();
+    const yearNum = Number(textDateMatch[3]);
+    const monthNum = MONTH_NAME_TO_NUMBER[monthKey];
+    if (monthNum && dayNum >= 1 && dayNum <= 31 && yearNum >= 2000 && yearNum <= 2100) {
+      return `${String(yearNum).padStart(4, '0')}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    }
+  }
+
+  return '';
+}
+
+export function findSessionByAttendanceDate(
+  rawDate: string,
+  sessions: Session[],
+  preferredRoom?: string
+): Session | undefined {
+  const targetIso = extractIsoDateFromLabel(rawDate);
+  if (!targetIso || sessions.length === 0) return undefined;
+
+  const dateMatches = sessions.filter((s) => extractIsoDateFromLabel(s.date) === targetIso);
+  if (dateMatches.length === 0) return undefined;
+
+  const cleanRoom = normalizeAttendanceRoomName(preferredRoom).toLowerCase();
+  if (cleanRoom) {
+    const roomMatch = dateMatches.find((s) => {
+      const sRoom = normalizeAttendanceRoomName(s.room).toLowerCase();
+      return sRoom === cleanRoom || sRoom.includes(cleanRoom) || cleanRoom.includes(sRoom);
+    });
+    if (roomMatch) return roomMatch;
+  }
+
+  return dateMatches[0];
+}
+
+function normalizeDateKeyFragment(rawDate?: string): string {
+  const iso = extractIsoDateFromLabel(rawDate);
+  if (iso) return iso.replace(/-/g, '');
+  return String(rawDate || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 16);
+}
+
+function normalizeRoomKeyFragment(rawRoom?: string): string {
+  return normalizeAttendanceRoomName(rawRoom)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 20);
+}
+
+function normalizeTimeKeyFragment(rawTime?: string): string {
+  return String(rawTime || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 12);
+}
+
+export function makeRoomAttendanceRecordId(
+  sessionId: string,
+  registrationNumber: string,
+  attendanceDate?: string,
+  room?: string,
+  uniqueSuffix?: string
+): string {
   const cleanSession = String(sessionId || 'session')
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '_')
     .replace(/_+/g, '_')
-    .slice(0, 56);
+    .slice(0, 36);
   const cleanReg = normalizeRegistrationKey(registrationNumber)
     .replace(/[^A-Z0-9_-]/g, '_')
     .replace(/_+/g, '_')
-    .slice(0, 56);
-  return `att_${cleanSession || 'sess'}_${cleanReg || 'reg'}`.slice(0, 124);
+    .slice(0, 36);
+  const dateFrag = normalizeDateKeyFragment(attendanceDate);
+  const roomFrag = normalizeRoomKeyFragment(room);
+  const suffixFrag = String(uniqueSuffix || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 14);
+  const parts = [`att_${cleanSession || 'sess'}_${cleanReg || 'reg'}`];
+  if (dateFrag) parts.push(dateFrag);
+  if (roomFrag) parts.push(roomFrag);
+  if (suffixFrag) parts.push(suffixFrag);
+  return parts.join('_').slice(0, 124);
 }
 
-export function makeRoomAttendanceDedupKey(sessionId: string, registrationNumber: string): string {
-  return `${String(sessionId || '').trim().toLowerCase()}::${normalizeCompactRegistrationKey(
-    registrationNumber
-  ) || normalizeRegistrationKey(registrationNumber)}`;
+export function makeRoomAttendanceDedupKey(
+  sessionId: string,
+  registrationNumber: string,
+  attendanceDate?: string,
+  room?: string
+): string {
+  const regPart =
+    normalizeCompactRegistrationKey(registrationNumber) ||
+    normalizeRegistrationKey(registrationNumber);
+  const datePart = normalizeDateKeyFragment(attendanceDate);
+  const roomPart = normalizeRoomKeyFragment(room);
+  return `${String(sessionId || '').trim().toLowerCase()}::${regPart}::${datePart}::${roomPart}`;
 }
 
 export function syncRoomAttendancesWithParticipants(
@@ -347,37 +728,30 @@ export function resolveSessionForImportRow(
   rawSessionLabel: string,
   rawRoomLabel: string,
   sessions: Session[],
-  fallbackSession?: Session | null
+  fallbackSession?: Session | null,
+  rawAttendanceDate?: string
 ): { sessionId: string; sessionTitle: string; day: string; room: string } {
   const cleanSession = String(rawSessionLabel || '').trim();
   const cleanRoom = normalizeAttendanceRoomName(rawRoomLabel);
+  const targetIsoDate = extractIsoDateFromLabel(rawAttendanceDate);
+  const dateMatchedSessions = targetIsoDate
+    ? sessions.filter((s) => extractIsoDateFromLabel(s.date) === targetIsoDate)
+    : [];
+  const inferredDayFromDate = resolveAttendanceDayFromDate(rawAttendanceDate, sessions);
+  const searchPool = dateMatchedSessions.length > 0 ? dateMatchedSessions : sessions;
+  const dateSuffix = targetIsoDate ? `_${targetIsoDate.replace(/-/g, '')}` : '';
 
-  if (cleanSession) {
-    const lower = cleanSession.toLowerCase();
+  const matchSessionInPool = (pool: Session[], lower: string): Session | undefined => {
     // 1. Exact ID match
-    const byId = sessions.find((s) => s.id.toLowerCase() === lower);
-    if (byId) {
-      return {
-        sessionId: byId.id,
-        sessionTitle: byId.title,
-        day: byId.day,
-        room: normalizeAttendanceRoomName(cleanRoom || byId.room),
-      };
-    }
+    const byId = pool.find((s) => s.id.toLowerCase() === lower);
+    if (byId) return byId;
 
     // 2. Exact title match
-    const byExactTitle = sessions.find((s) => s.title.trim().toLowerCase() === lower);
-    if (byExactTitle) {
-      return {
-        sessionId: byExactTitle.id,
-        sessionTitle: byExactTitle.title,
-        day: byExactTitle.day,
-        room: normalizeAttendanceRoomName(cleanRoom || byExactTitle.room),
-      };
-    }
+    const byExactTitle = pool.find((s) => s.title.trim().toLowerCase() === lower);
+    if (byExactTitle) return byExactTitle;
 
     // 3. Partial title match (preferring same room if room column provided)
-    const partialMatches = sessions.filter((s) => {
+    const partialMatches = pool.filter((s) => {
       const t = s.title.trim().toLowerCase();
       return t.includes(lower) || lower.includes(t);
     });
@@ -389,36 +763,59 @@ export function resolveSessionForImportRow(
               cleanRoom.toLowerCase().includes(normalizeAttendanceRoomName(s.room).toLowerCase())
           )
         : undefined;
-      const chosen = roomMatched || partialMatches[0];
+      return roomMatched || partialMatches[0];
+    }
+    return undefined;
+  };
+
+  if (cleanSession) {
+    const lower = cleanSession.toLowerCase();
+    const matched =
+      matchSessionInPool(searchPool, lower) ||
+      (searchPool !== sessions ? matchSessionInPool(sessions, lower) : undefined);
+
+    if (matched) {
       return {
-        sessionId: chosen.id,
-        sessionTitle: chosen.title,
-        day: chosen.day,
-        room: normalizeAttendanceRoomName(cleanRoom || chosen.room),
+        sessionId: matched.id,
+        sessionTitle: matched.title,
+        day: inferredDayFromDate || matched.day,
+        room: normalizeAttendanceRoomName(cleanRoom || matched.room),
       };
     }
 
-    // 4. Preserve custom activity name cleanly
+    // 4. Preserve custom activity name cleanly (keeping separate ID per date if date provided)
     return {
-      sessionId: slugifyActivityId(cleanSession),
+      sessionId: `${slugifyActivityId(cleanSession)}${dateSuffix}`.slice(0, 80),
       sessionTitle: cleanSession.slice(0, 300),
-      day: fallbackSession?.day || 'Hari I',
+      day: inferredDayFromDate || fallbackSession?.day || 'Hari I',
       room: normalizeAttendanceRoomName(cleanRoom || fallbackSession?.room || 'Ruangan Kegiatan'),
     };
   }
 
-  // If no session column text, try matching by room name if only 1 session uses that room or fallback
+  // If no session column text, prefer a session matching both attendanceDate and room when date is known
+  if (targetIsoDate && dateMatchedSessions.length > 0) {
+    const byDateAndRoom = findSessionByAttendanceDate(targetIsoDate, sessions, cleanRoom);
+    if (byDateAndRoom) {
+      return {
+        sessionId: byDateAndRoom.id,
+        sessionTitle: byDateAndRoom.title,
+        day: byDateAndRoom.day,
+        room: normalizeAttendanceRoomName(cleanRoom || byDateAndRoom.room),
+      };
+    }
+  }
+
   if (fallbackSession) {
     return {
       sessionId: fallbackSession.id,
       sessionTitle: fallbackSession.title,
-      day: fallbackSession.day,
+      day: inferredDayFromDate || fallbackSession.day,
       room: normalizeAttendanceRoomName(cleanRoom || fallbackSession.room),
     };
   }
 
   if (cleanRoom) {
-    const byRoom = sessions.find(
+    const byRoom = searchPool.find(
       (s) =>
         normalizeAttendanceRoomName(s.room).toLowerCase() === cleanRoom.toLowerCase() ||
         normalizeAttendanceRoomName(s.room).toLowerCase().includes(cleanRoom.toLowerCase())
@@ -427,22 +824,22 @@ export function resolveSessionForImportRow(
       return {
         sessionId: byRoom.id,
         sessionTitle: byRoom.title,
-        day: byRoom.day,
+        day: inferredDayFromDate || byRoom.day,
         room: cleanRoom,
       };
     }
     return {
-      sessionId: slugifyActivityId(cleanRoom),
+      sessionId: `${slugifyActivityId(cleanRoom)}${dateSuffix}`.slice(0, 80),
       sessionTitle: `Kegiatan ${cleanRoom}`,
-      day: 'Hari I',
+      day: inferredDayFromDate || 'Hari I',
       room: cleanRoom,
     };
   }
 
   return {
-    sessionId: 'keg_umum',
+    sessionId: `keg_umum${dateSuffix}`.slice(0, 80),
     sessionTitle: 'Kegiatan Umum',
-    day: 'Hari I',
+    day: inferredDayFromDate || 'Hari I',
     room: 'Ruangan Utama',
   };
 }
@@ -671,7 +1068,7 @@ export function importRoomAttendancesWithMapping(params: {
   targetMode: 'single_session' | 'from_column';
   selectedSession?: Session | null;
   overrideRoom?: string;
-  duplicateStrategy: 'update' | 'skip';
+  duplicateStrategy: RoomAttendanceDuplicateStrategy;
 }): RoomAttendanceImportSummary {
   const {
     rows,
@@ -687,10 +1084,56 @@ export function importRoomAttendancesWithMapping(params: {
 
   const participantIndex = buildParticipantRegistrationIndex(participants);
   const recordList: RoomAttendanceRecord[] = [...existingRecords];
+  const usedIds = new Set<string>(recordList.map((rec) => rec.id));
   const dedupMap = new Map<string, number>();
+  const existingDedupKeys = new Set<string>();
+  const exactTimeMap = new Map<string, number>();
+  const existingExactTimeKeys = new Set<string>();
   recordList.forEach((rec, idx) => {
-    dedupMap.set(makeRoomAttendanceDedupKey(rec.sessionId, rec.registrationNumber), idx);
+    const key = makeRoomAttendanceDedupKey(
+      rec.sessionId,
+      rec.registrationNumber,
+      rec.attendanceDate,
+      rec.room
+    );
+    dedupMap.set(key, idx);
+    existingDedupKeys.add(key);
+
+    const exactKey = makeRoomAttendanceExactTimeKey(
+      rec.registrationNumber,
+      rec.room,
+      rec.attendanceDate || rec.day,
+      rec.checkInTime
+    );
+    exactTimeMap.set(exactKey, idx);
+    existingExactTimeKeys.add(exactKey);
   });
+
+  const allocateUniqueRecordId = (
+    sessionId: string,
+    regNo: string,
+    attDate: string,
+    room: string,
+    preferredSuffix?: string
+  ): string => {
+    const baseId = makeRoomAttendanceRecordId(sessionId, regNo, attDate, room, preferredSuffix);
+    if (!usedIds.has(baseId)) {
+      usedIds.add(baseId);
+      return baseId;
+    }
+    let seq = 2;
+    while (seq < 100000) {
+      const candidate = `${baseId.slice(0, 116)}_r${seq}`;
+      if (!usedIds.has(candidate)) {
+        usedIds.add(candidate);
+        return candidate;
+      }
+      seq += 1;
+    }
+    const fallback = `${baseId.slice(0, 110)}_${Date.now().toString(36)}`;
+    usedIds.add(fallback);
+    return fallback;
+  };
 
   const nowIso = new Date().toISOString();
   const todayDateStr = nowIso.split('T')[0];
@@ -700,6 +1143,7 @@ export function importRoomAttendancesWithMapping(params: {
   let imported = 0;
   let updated = 0;
   let skippedDuplicates = 0;
+  let intraFileDuplicates = 0;
   let skippedInvalid = 0;
   let matchedWithParticipants = 0;
   let unmatchedCount = 0;
@@ -751,7 +1195,9 @@ export function importRoomAttendancesWithMapping(params: {
       return;
     }
 
-    const normalizedDateFromRow = normalizeAttendanceDateValue(rawDate);
+    const normalizedDateFromRow =
+      normalizeAttendanceDateValue(rawDate) || extractIsoDateFromLabel(rawTime);
+    const inferredRowDay = resolveAttendanceDayFromDate(normalizedDateFromRow, sessions);
 
     if (!rawRegNo) {
       skippedInvalid += 1;
@@ -762,7 +1208,7 @@ export function importRoomAttendancesWithMapping(params: {
         registrationNumber: '-',
         sessionId: selectedSession?.id || '',
         sessionTitle: selectedSession?.title || rawSession || '-',
-        day: selectedSession?.day || '-',
+        day: inferredRowDay || selectedSession?.day || '-',
         room: normalizeAttendanceRoomName(overrideRoom || rawRoom || selectedSession?.room) || '-',
         attendanceDate: normalizedDateFromRow || selectedSession?.date || todayDateStr,
         checkInTime: rawTime || defaultCheckInTime,
@@ -782,17 +1228,25 @@ export function importRoomAttendancesWithMapping(params: {
         ? {
             sessionId: selectedSession.id,
             sessionTitle: selectedSession.title,
-            day: selectedSession.day,
+            day: inferredRowDay || selectedSession.day,
             room: normalizeAttendanceRoomName(
               (overrideRoom || '').trim() || rawRoom || selectedSession.room
             ),
           }
-        : resolveSessionForImportRow(rawSession, (overrideRoom || '').trim() || rawRoom, sessions, selectedSession);
+        : resolveSessionForImportRow(
+            rawSession,
+            (overrideRoom || '').trim() || rawRoom,
+            sessions,
+            selectedSession,
+            normalizedDateFromRow
+          );
 
     const matchedSessionObj = sessions.find((s) => s.id === resolvedSession.sessionId);
     const attendanceDate = (
       normalizedDateFromRow ||
+      extractIsoDateFromLabel(matchedSessionObj?.date) ||
       matchedSessionObj?.date ||
+      extractIsoDateFromLabel(selectedSession?.date) ||
       selectedSession?.date ||
       todayDateStr
     ).slice(0, 40);
@@ -810,15 +1264,38 @@ export function importRoomAttendancesWithMapping(params: {
     }
 
     const status = normalizeAttendanceStatus(rawStatus);
-    const checkInTime = (rawTime || defaultCheckInTime).slice(0, 60);
+    const cleanedRowTime = rawTime ? stripLeadingDateFromCheckInTime(rawTime) : '';
+    const checkInTime = (cleanedRowTime || defaultCheckInTime).slice(0, 60);
     const participantName = matchedParticipant
       ? matchedParticipant.name
       : rawName || `Peserta (${canonicalRegNo})`;
     const participantInstitution = matchedParticipant?.institution || '';
 
-    const dedupKey = makeRoomAttendanceDedupKey(resolvedSession.sessionId, canonicalRegNo);
-    const existingIdx = dedupMap.get(dedupKey);
+    const dedupKey = makeRoomAttendanceDedupKey(
+      resolvedSession.sessionId,
+      canonicalRegNo,
+      attendanceDate,
+      resolvedSession.room
+    );
+    const exactTimeKey = makeRoomAttendanceExactTimeKey(
+      canonicalRegNo,
+      resolvedSession.room,
+      attendanceDate || resolvedSession.day,
+      checkInTime
+    );
+    const existingSessionIdx = dedupMap.get(dedupKey);
+    const existingExactIdx = exactTimeMap.get(exactTimeKey);
+    const existingIdx =
+      duplicateStrategy === 'keep_all' ? existingExactIdx : existingSessionIdx;
     const isDuplicate = existingIdx !== undefined;
+    if (
+      isDuplicate &&
+      (duplicateStrategy === 'keep_all'
+        ? !existingExactTimeKeys.has(exactTimeKey)
+        : !existingDedupKeys.has(dedupKey))
+    ) {
+      intraFileDuplicates += 1;
+    }
 
     previewRows.push({
       rowNumber: idx + 1,
@@ -838,11 +1315,23 @@ export function importRoomAttendancesWithMapping(params: {
       isDuplicate,
     });
 
+    const willOverwriteExisting =
+      isDuplicate && (duplicateStrategy === 'update' || duplicateStrategy === 'keep_all');
+    const recordId =
+      willOverwriteExisting && recordList[existingIdx]
+        ? recordList[existingIdx].id
+        : allocateUniqueRecordId(
+            resolvedSession.sessionId,
+            canonicalRegNo,
+            attendanceDate,
+            resolvedSession.room,
+            duplicateStrategy === 'keep_all'
+              ? normalizeTimeKeyFragment(rawTime) || `r${idx + 1}`
+              : undefined
+          );
+
     const newRecord: RoomAttendanceRecord = {
-      id:
-        isDuplicate && recordList[existingIdx]
-          ? recordList[existingIdx].id
-          : makeRoomAttendanceRecordId(resolvedSession.sessionId, canonicalRegNo),
+      id: recordId,
       sessionId: resolvedSession.sessionId,
       sessionTitle: resolvedSession.sessionTitle,
       day: resolvedSession.day,
@@ -871,7 +1360,9 @@ export function importRoomAttendancesWithMapping(params: {
         updated += 1;
       }
     } else {
-      dedupMap.set(dedupKey, recordList.length);
+      const nextIdx = recordList.length;
+      dedupMap.set(dedupKey, nextIdx);
+      exactTimeMap.set(exactTimeKey, nextIdx);
       recordList.push(newRecord);
       imported += 1;
     }
@@ -883,6 +1374,7 @@ export function importRoomAttendancesWithMapping(params: {
     imported,
     updated,
     skippedDuplicates,
+    intraFileDuplicates,
     skippedInvalid,
     matchedWithParticipants,
     unmatchedCount,
@@ -928,23 +1420,25 @@ export function getLocalParticipantRoomAttendances(
   }
   if (candidateKeys.size === 0) return [];
 
-  return records
-    .filter((rec) => {
-      if (rec.participantId && rec.participantId === participant.id) return true;
-      const exact = normalizeRegistrationKey(rec.registrationNumber);
-      const compact = normalizeCompactRegistrationKey(rec.registrationNumber);
-      return candidateKeys.has(exact) || (compact && candidateKeys.has(compact));
-    })
-    .map((rec) => ({
-      id: rec.id,
-      sessionId: rec.sessionId,
-      sessionTitle: rec.sessionTitle,
-      day: rec.day,
-      room: rec.room,
-      ...(rec.attendanceDate ? { attendanceDate: rec.attendanceDate } : {}),
-      checkInTime: rec.checkInTime,
-      status: rec.status,
-    }));
+  return sortAttendanceChronologically(
+    records
+      .filter((rec) => {
+        if (rec.participantId && rec.participantId === participant.id) return true;
+        const exact = normalizeRegistrationKey(rec.registrationNumber);
+        const compact = normalizeCompactRegistrationKey(rec.registrationNumber);
+        return candidateKeys.has(exact) || (compact && candidateKeys.has(compact));
+      })
+      .map((rec) => ({
+        id: rec.id,
+        sessionId: rec.sessionId,
+        sessionTitle: rec.sessionTitle,
+        day: rec.day,
+        room: rec.room,
+        ...(rec.attendanceDate ? { attendanceDate: rec.attendanceDate } : {}),
+        checkInTime: rec.checkInTime,
+        status: rec.status,
+      }))
+  );
 }
 
 export function downloadRoomAttendanceTemplateXlsx(

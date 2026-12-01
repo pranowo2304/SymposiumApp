@@ -41,7 +41,8 @@ interface AdminEventSettingsProps {
   onCloudAdminSignIn?: () => void;
 }
 
-const MAX_CARD_TEMPLATE_CHARS = 350000;
+const MAX_CARD_TEMPLATE_CHARS = 300000;
+const MAX_LOGO_CHARS = 220000;
 
 async function compressIdentityCardTemplate(file: File): Promise<string> {
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
@@ -93,7 +94,7 @@ async function compressIdentityCardTemplate(file: File): Promise<string> {
 
   // Otherwise compress smoothly as WebP / JPEG under MAX_CARD_TEMPLATE_CHARS
   const mimeCandidates = ['image/webp', 'image/jpeg'];
-  const qualities = [0.88, 0.78, 0.68, 0.56, 0.45];
+  const qualities = [0.85, 0.75, 0.65, 0.55, 0.45, 0.35];
 
   for (const mime of mimeCandidates) {
     for (const q of qualities) {
@@ -104,19 +105,26 @@ async function compressIdentityCardTemplate(file: File): Promise<string> {
     }
   }
 
-  // Fallback: downscale further and encode as JPEG
-  const fallbackCanvas = document.createElement('canvas');
-  fallbackCanvas.width = Math.max(1, Math.round(targetW * 0.65));
-  fallbackCanvas.height = Math.max(1, Math.round(targetH * 0.65));
-  const fctx = fallbackCanvas.getContext('2d');
-  if (fctx) {
-    fctx.fillStyle = '#0f172a';
-    fctx.fillRect(0, 0, fallbackCanvas.width, fallbackCanvas.height);
-    fctx.drawImage(img, 0, 0, fallbackCanvas.width, fallbackCanvas.height);
-    return fallbackCanvas.toDataURL('image/jpeg', 0.72);
+  // Fallback: downscale progressively until guaranteed under MAX_CARD_TEMPLATE_CHARS
+  for (const ratio of [0.7, 0.55, 0.42]) {
+    const fallbackCanvas = document.createElement('canvas');
+    fallbackCanvas.width = Math.max(1, Math.round(targetW * ratio));
+    fallbackCanvas.height = Math.max(1, Math.round(targetH * ratio));
+    const fctx = fallbackCanvas.getContext('2d');
+    if (fctx) {
+      fctx.fillStyle = '#ffffff';
+      fctx.fillRect(0, 0, fallbackCanvas.width, fallbackCanvas.height);
+      fctx.drawImage(img, 0, 0, fallbackCanvas.width, fallbackCanvas.height);
+      for (const q of [0.72, 0.58, 0.45]) {
+        const out = fallbackCanvas.toDataURL('image/jpeg', q);
+        if (out.length <= MAX_CARD_TEMPLATE_CHARS) {
+          return out;
+        }
+      }
+    }
   }
 
-  return canvas.toDataURL('image/jpeg', 0.6);
+  return canvas.toDataURL('image/jpeg', 0.35);
 }
 
 // Medical & Symposium Logo Presets for quick selection
@@ -209,6 +217,7 @@ export const AdminEventSettings: React.FC<AdminEventSettingsProps> = ({
       : { symposium: true, workshop: true },
     autoSessionReminder: info.autoSessionReminder ? { ...info.autoSessionReminder } : undefined,
     workshopRundownPdfs: info.workshopRundownPdfs ? { ...info.workshopRundownPdfs } : {},
+    workshopMaterials: info.workshopMaterials ? { ...info.workshopMaterials } : {},
     enableQrAttendance: false
   });
 
@@ -250,7 +259,7 @@ export const AdminEventSettings: React.FC<AdminEventSettingsProps> = ({
     setHasChanges(true);
   };
 
-  // Handle Logo Upload from Local Device (optimizes to crisp 512x512 PNG so it never truncates in Firestore & matches PWA icon spec)
+  // Handle Logo Upload from Local Device (optimizes safely under MAX_LOGO_CHARS & saves immediately so Cloud stays under 1 MiB)
   const handleLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -265,62 +274,96 @@ export const AdminEventSettings: React.FC<AdminEventSettingsProps> = ({
       return;
     }
 
+    const applyAndSaveLogo = (logoDataUrl: string, toastMsg: string) => {
+      const updated = { ...formData, logoUrl: logoDataUrl };
+      setFormData(updated);
+      setHasChanges(false);
+      onSaveEventInfo(updated);
+      onShowToast(toastMsg);
+    };
+
     const reader = new FileReader();
     reader.onload = (uploadEvent) => {
       const rawDataUrl = uploadEvent.target?.result as string;
       if (!rawDataUrl) return;
 
       // Keep small SVG files verbatim
-      if (file.type === 'image/svg+xml' && rawDataUrl.length <= 250000) {
-        handleChange('logoUrl', rawDataUrl);
-        onShowToast('Logo SVG berhasil dimuat!');
+      if (file.type === 'image/svg+xml' && rawDataUrl.length <= MAX_LOGO_CHARS) {
+        applyAndSaveLogo(
+          rawDataUrl,
+          isCloudAdmin
+            ? 'Logo SVG berhasil disimpan ke Cloud & langsung diterapkan!'
+            : 'Logo SVG berhasil dimuat & diterapkan di browser ini!'
+        );
         return;
       }
 
       const img = new Image();
       img.onload = () => {
         try {
-          const maxDim = 512;
-          const scale = Math.min(maxDim / img.naturalWidth, maxDim / img.naturalHeight, 1);
-          const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
-          const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
-
           const canvas = document.createElement('canvas');
-          canvas.width = targetW;
-          canvas.height = targetH;
           const ctx = canvas.getContext('2d');
           if (!ctx) {
-            handleChange('logoUrl', rawDataUrl);
-            onShowToast('Logo berhasil dimuat dari perangkat!');
+            applyAndSaveLogo(rawDataUrl, 'Logo berhasil dimuat & diterapkan!');
             return;
           }
 
-          ctx.clearRect(0, 0, targetW, targetH);
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, 0, 0, targetW, targetH);
+          const renderAtDim = (maxDim: number) => {
+            const scale = Math.min(maxDim / (img.naturalWidth || maxDim), maxDim / (img.naturalHeight || maxDim), 1);
+            const targetW = Math.max(1, Math.round((img.naturalWidth || maxDim) * scale));
+            const targetH = Math.max(1, Math.round((img.naturalHeight || maxDim) * scale));
+            canvas.width = targetW;
+            canvas.height = targetH;
+            ctx.clearRect(0, 0, targetW, targetH);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+          };
 
-          let optimized = canvas.toDataURL('image/png');
-          if (optimized.length > 420000) {
-            // Fallback to slightly smaller dimensions if PNG is unusually dense
-            const compactScale = Math.min(384 / img.naturalWidth, 384 / img.naturalHeight, 1);
-            canvas.width = Math.max(1, Math.round(img.naturalWidth * compactScale));
-            canvas.height = Math.max(1, Math.round(img.naturalHeight * compactScale));
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            optimized = canvas.toDataURL('image/png');
+          let optimized = '';
+          // 1. Try crisp PNG (preserves transparency) at 512px -> 384px -> 256px
+          for (const dim of [512, 384, 256]) {
+            renderAtDim(dim);
+            const attempt = canvas.toDataURL('image/png');
+            if (attempt.length <= MAX_LOGO_CHARS) {
+              optimized = attempt;
+              break;
+            }
           }
 
-          handleChange('logoUrl', optimized);
-          onShowToast('Logo event berhasil dioptimalkan (512px PNG) & siap disimpan sebagai ikon aplikasi!');
+          // 2. Try WebP (preserves transparency with much smaller size)
+          if (!optimized) {
+            renderAtDim(384);
+            for (const q of [0.85, 0.72, 0.58]) {
+              const attempt = canvas.toDataURL('image/webp', q);
+              if (attempt.startsWith('data:image/webp') && attempt.length <= MAX_LOGO_CHARS) {
+                optimized = attempt;
+                break;
+              }
+            }
+          }
+
+          // 3. Final fallback: JPEG on white background guaranteed under MAX_LOGO_CHARS
+          if (!optimized) {
+            renderAtDim(320);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            optimized = canvas.toDataURL('image/jpeg', 0.8);
+          }
+
+          applyAndSaveLogo(
+            optimized,
+            isCloudAdmin
+              ? 'Logo event berhasil dioptimalkan, disimpan ke Cloud & langsung diterapkan!'
+              : 'Logo event berhasil dioptimalkan & diterapkan di browser ini!'
+          );
         } catch {
-          handleChange('logoUrl', rawDataUrl);
-          onShowToast('Logo berhasil dimuat dari file komputer!');
+          applyAndSaveLogo(rawDataUrl, 'Logo berhasil dimuat & diterapkan!');
         }
       };
       img.onerror = () => {
-        handleChange('logoUrl', rawDataUrl);
-        onShowToast('Logo berhasil dimuat dari file komputer!');
+        applyAndSaveLogo(rawDataUrl, 'Logo berhasil dimuat & diterapkan!');
       };
       img.src = rawDataUrl;
     };

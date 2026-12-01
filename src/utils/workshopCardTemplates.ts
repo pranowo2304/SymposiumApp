@@ -30,6 +30,13 @@ export interface ResolvedIdentityCardOption {
 export interface ParticipantCardResolution {
   defaultOptionKey: string;
   options: ResolvedIdentityCardOption[];
+  ticketLabel: string;
+  matchMode:
+    | 'specific_workshop'
+    | 'bundling'
+    | 'workshop_full'
+    | 'all_access'
+    | 'symposium_only';
 }
 
 const WORKSHOP_STOPWORDS = new Set([
@@ -44,6 +51,11 @@ const WORKSHOP_STOPWORDS = new Set([
   'semua',
   'simposium',
   'symposium',
+  'munas',
+  'kongres',
+  'congress',
+  'bundling',
+  'bundle',
   'dan',
   'and',
   'with',
@@ -59,6 +71,8 @@ const WORKSHOP_STOPWORDS = new Set([
   'track',
   'peserta',
   'member',
+  'regular',
+  'reguler',
   'vip',
   'speaker',
   'pembicara',
@@ -204,85 +218,197 @@ export function getWorkshopCardSlots(
   return Array.from(map.values());
 }
 
-function scoreParticipantTextForWorkshop(normalizedText: string, workshopLabel: string): number {
-  if (!normalizedText) return 0;
-  const padded = ` ${normalizedText} `;
-  const core = normalizeWords(workshopLabel).replace(/^workshop\s+/, '').trim();
-
-  if (core.length >= 4 && padded.includes(` ${core} `)) {
-    return 100 + core.length;
-  }
-
-  const tokens = Array.from(
+function getWorkshopDistinctiveTokens(workshopLabel: string): string[] {
+  return Array.from(
     new Set(
       normalizeWords(workshopLabel)
         .split(' ')
         .filter((tok) => tok.length >= 3 && !WORKSHOP_STOPWORDS.has(tok))
     )
   );
-  if (tokens.length === 0) return 0;
+}
+
+function expandTicketAliases(normalizedText: string): string {
+  if (!normalizedText) return '';
+  const extras: string[] = [];
+  if (/perawat\s+hewan|paramedis\s+veteriner|paramedik\s+veteriner/i.test(normalizedText)) {
+    extras.push('vet nurse');
+  }
+  return extras.length > 0 ? `${normalizedText} ${extras.join(' ')}` : normalizedText;
+}
+
+function scoreParticipantTextForWorkshop(
+  normalizedText: string,
+  workshopLabel: string,
+  sharedTokens?: Set<string>
+): number {
+  if (!normalizedText) return 0;
+  const expandedText = expandTicketAliases(normalizedText);
+  const padded = ` ${expandedText} `;
+  const compactText = expandedText.replace(/\s+/g, '');
+  const core = normalizeWords(workshopLabel).replace(/^workshop\s+/, '').trim();
+  const compactCore = core.replace(/\s+/g, '');
+
+  if (core.length >= 4 && padded.includes(` ${core} `)) {
+    return 100 + core.length;
+  }
+  if (compactCore.length >= 5 && compactText.includes(compactCore)) {
+    return 95 + compactCore.length;
+  }
+
+  const allTokens = getWorkshopDistinctiveTokens(workshopLabel);
+  const tokens =
+    sharedTokens && sharedTokens.size > 0
+      ? allTokens.filter((tok) => !sharedTokens.has(tok))
+      : allTokens;
+  const effectiveTokens = tokens.length > 0 ? tokens : allTokens;
+  if (effectiveTokens.length === 0) return 0;
 
   let matches = 0;
-  for (const tok of tokens) {
+  for (const tok of effectiveTokens) {
     if (padded.includes(` ${tok} `)) {
       matches += 1;
+    } else if (tok.length >= 4 && compactText.includes(tok)) {
+      // Handle concatenated ticket labels such as "VetNurse", "WS Vetnurse", or "MassHunt"
+      matches += 0.85;
     }
   }
   if (matches === 0) return 0;
-  return matches * 10 + (matches / tokens.length) * 5;
+  return matches * 10 + (matches / effectiveTokens.length) * 5;
+}
+
+function isNegativeOrSymposiumOnlyValue(val: string): boolean {
+  const lower = val.trim().toLowerCase();
+  if (!lower || NEGATIVE_FIELD_VALUES.has(lower)) return true;
+  if (/^(?:tidak|tdk|ga|gak|nggak|bukan|tanpa|non|no|none|belum|without)\b/i.test(lower)) {
+    return true;
+  }
+  if (/^(?:hanya\s+)?(?:simposium|symposium|munas)(?:\s+(?:only|saja|full\s*pass))?$/i.test(lower)) {
+    return true;
+  }
+  return false;
+}
+
+function stripNegatedWorkshopPhrases(input: string): string {
+  return input.replace(
+    /(?:tidak|tdk|ga|gak|nggak|bukan|tanpa|non|no|without)\s+(?:ikut\s+|mengikuti\s+|termasuk\s+|ada\s+)?(?:workshop|\bws\b|hands[\s-]*on|wetlab|drylab)[^,+;/|()]*/gi,
+    ' '
+  );
 }
 
 function buildParticipantTicketContext(participant: Participant): {
+  ticketLabel: string;
   combinedNormalized: string;
   ticketLower: string;
-  isAllAccessOrPrivileged: boolean;
+  isAllAccessTicket: boolean;
   isWorkshopFullPass: boolean;
+  isGenericWorkshopOnlyTicket: boolean;
+  hasExplicitSymposiumKeyword: boolean;
   hasSymposiumTicket: boolean;
   hasGenericWorkshopKeyword: boolean;
 } {
   const ticketRaw = (participant.ticketType || '').trim();
-  const ticketLower = ticketRaw.toLowerCase();
+  const ticketStripped = stripNegatedWorkshopPhrases(ticketRaw).trim();
+  const ticketLower = ticketStripped.toLowerCase();
   const roleLower = (participant.role || '').trim().toLowerCase();
 
-  const customParts: string[] = [];
+  const customWorkshopParts: string[] = [];
+  let hasAffirmativeWorkshopField = false;
+
   if (participant.customFields && typeof participant.customFields === 'object') {
     Object.entries(participant.customFields).forEach(([key, val]) => {
-      if (!/workshop|\bws\b|paket|tiket|pass|track/i.test(key)) return;
       const cleaned = String(val ?? '').trim();
-      if (!NEGATIVE_FIELD_VALUES.has(cleaned.toLowerCase())) {
-        customParts.push(cleaned);
+      if (!cleaned) return;
+
+      const isExplicitWorkshopColumn = /workshop|\bws\b|hands[\s-]*on|wetlab|drylab/i.test(key);
+      const isTicketColumn =
+        /(?:paket|tiket|ticket|pass|track)/i.test(key) &&
+        !/(?:status|bayar|pembayaran|harga|biaya|nominal|jumlah|total|tanggal|bukti)/i.test(key);
+
+      if (isExplicitWorkshopColumn) {
+        if (!isNegativeOrSymposiumOnlyValue(cleaned)) {
+          hasAffirmativeWorkshopField = true;
+          customWorkshopParts.push(cleaned);
+        }
+      } else if (isTicketColumn) {
+        const cleanedNoNeg = stripNegatedWorkshopPhrases(cleaned).trim();
+        if (
+          cleanedNoNeg &&
+          !isNegativeOrSymposiumOnlyValue(cleanedNoNeg) &&
+          /workshop|\bws\b|hands[\s-]*on|wetlab|drylab|vet\s*nurse|perawat\s*hewan|versus|mass\s*hunt|all[\s-]*access|full[\s-]*access|paket\s*lengkap/i.test(
+            cleanedNoNeg
+          )
+        ) {
+          customWorkshopParts.push(cleanedNoNeg);
+        }
       }
     });
   }
 
-  const combinedNormalized = normalizeWords(`${ticketRaw} ${customParts.join(' ')}`);
+  const combinedRaw = `${ticketStripped} ${customWorkshopParts.join(' ')}`.trim();
+  const combinedLower = combinedRaw.toLowerCase();
+  const combinedNormalized = normalizeWords(combinedRaw);
+
+  const hasExplicitSymposiumKeyword =
+    /simposium|symposium|munas|kongres|congress|plenary|kivnahk|\bsimpo\b/i.test(combinedLower);
+
+  const isWorkshopFullPass =
+    /workshop\s*full\s*pass|semua\s*workshop|all\s*workshop|full\s*workshop/i.test(combinedLower);
+
+  const isExplicitAllAccessTicket =
+    /all[\s-]*access|full[\s-]*access|paket\s*lengkap|bundl(?:e|ing)?\s*(?:lengkap|semua|all)/i.test(
+      combinedLower
+    );
+
+  const isPrivilegedTicket =
+    /\bvip\b|\bspeaker\b|\bpembicara\b|\bnarasumber\b|\bpanitia\b|\bcommittee\b/i.test(ticketLower);
 
   const isPrivilegedRole =
     /(panitia|admin|committee|speaker|pembicara|narasumber|moderator|instruktur|vip)/i.test(
       roleLower
     );
-  const isWorkshopFullPass =
-    /workshop\s*full\s*pass|semua\s*workshop|all\s*workshop/i.test(ticketLower);
-  const isAllAccessOrPrivileged =
-    isPrivilegedRole ||
-    /all[\s-]*access|full[\s-]*access|vip|speaker|pembicara|panitia|paket\s*lengkap|bundle/i.test(
+
+  const hasGenericWorkshopKeyword =
+    hasAffirmativeWorkshopField ||
+    /workshop|\bws\b|hands[\s-]*on|wetlab|drylab|vet\s*nurse|perawat\s*hewan|versus|mass\s*hunt/i.test(
+      combinedLower
+    );
+
+  const isWorkshopOnlyStrict =
+    (/\bonly\b|\bsaja\b|\bkhusus\s*workshop\b/i.test(combinedLower) || isWorkshopFullPass) &&
+    !hasExplicitSymposiumKeyword &&
+    !isExplicitAllAccessTicket;
+
+  const isGenericWorkshopOnlyTicket =
+    /^(?:peserta\s+|member\s+)?(?:workshop|ws|hands[\s-]*on|wetlab|drylab)(?:\s+(?:only|saja|pass|umum|pre[\s-]*congress|full\s*pass))?$/i.test(
       ticketLower
     );
-  const hasSymposiumTicket =
-    (!isWorkshopFullPass &&
-      /simposium|symposium|munas|kongres|congress|plenary|full\s*pass|member|peserta|regular|reguler/i.test(
-        ticketLower
-      )) ||
-    isAllAccessOrPrivileged ||
-    !ticketRaw;
-  const hasGenericWorkshopKeyword =
-    /workshop|\bws\b|hands[\s-]*on|wetlab|drylab/i.test(ticketLower) || customParts.length > 0;
+
+  // Only treat role as All-Access when the participant has no restrictive ticket overriding it
+  const isAllAccessTicket =
+    isExplicitAllAccessTicket ||
+    (isPrivilegedTicket && !hasGenericWorkshopKeyword && !hasExplicitSymposiumKeyword) ||
+    (!ticketRaw && isPrivilegedRole);
+
+  // Strict ticket-based Symposium entitlement:
+  // Workshop-only tickets (e.g. "Peserta Workshop Vet Nurse", "Workshop Versus Full Pass") must NOT
+  // falsely receive the Symposium card unless Symposium / Bundling / All-Access is explicitly present.
+  const hasSymposiumTicket = isWorkshopOnlyStrict
+    ? false
+    : hasExplicitSymposiumKeyword || isAllAccessTicket
+      ? true
+      : hasGenericWorkshopKeyword
+        ? false
+        : true;
 
   return {
+    ticketLabel: ticketRaw || 'Simposium Full Pass',
     combinedNormalized,
     ticketLower,
-    isAllAccessOrPrivileged,
+    isAllAccessTicket,
     isWorkshopFullPass,
+    isGenericWorkshopOnlyTicket,
+    hasExplicitSymposiumKeyword,
     hasSymposiumTicket,
     hasGenericWorkshopKeyword,
   };
@@ -290,13 +416,17 @@ function buildParticipantTicketContext(participant: Participant): {
 
 /**
  * Resolves which ID Card template(s) and field layout(s) should be used for a given participant
- * based on their ticketType/registration and the uploaded workshop ID card templates.
+ * strictly based on their registered ticketType/customFields and the uploaded templates.
  */
 export function resolveParticipantCardTemplates(
   participant: Participant,
   eventInfo: SymposiumInfo
 ): ParticipantCardResolution {
+  const ctx = buildParticipantTicketContext(participant);
   const defaultLayout = normalizeIdentityCardLayout(eventInfo.identityCardLayout);
+  const hasCustomDefaultTemplate = Boolean(
+    eventInfo.customIdentityCardUrl && eventInfo.customIdentityCardUrl.trim()
+  );
   const defaultOption: ResolvedIdentityCardOption = {
     key: 'default',
     label: 'Kartu Utama (Simposium)',
@@ -315,24 +445,36 @@ export function resolveParticipantCardTemplates(
     return {
       defaultOptionKey: 'default',
       options: [defaultOption],
+      ticketLabel: ctx.ticketLabel,
+      matchMode: 'symposium_only',
     };
   }
 
-  const ctx = buildParticipantTicketContext(participant);
+  // Detect tokens shared across ALL uploaded workshop templates (if >1) so shared words never misroute
+  const sharedTokens = new Set<string>();
+  if (uploadedWorkshopTemplates.length > 1) {
+    const tokenSets = uploadedWorkshopTemplates.map(
+      (tpl) => new Set(getWorkshopDistinctiveTokens(tpl.workshopLabel))
+    );
+    tokenSets[0].forEach((tok) => {
+      if (tokenSets.every((set) => set.has(tok))) {
+        sharedTokens.add(tok);
+      }
+    });
+  }
 
   // Score each uploaded workshop template against the participant's ticket/customFields
   const scored = uploadedWorkshopTemplates.map((tpl) => ({
     tpl,
-    score: scoreParticipantTextForWorkshop(ctx.combinedNormalized, tpl.workshopLabel),
+    score: scoreParticipantTextForWorkshop(ctx.combinedNormalized, tpl.workshopLabel, sharedTokens),
   }));
-  const maxScore = scored.reduce((m, item) => (item.score > m ? item.score : m), 0);
 
-  const matchedTemplates =
-    maxScore > 0
-      ? scored
-          .filter((item) => item.score > 0 && (item.score >= 100 || item.score >= maxScore))
-          .map((item) => item.tpl)
-      : [];
+  // Include every workshop template that genuinely matches distinctive token(s) in the ticket
+  // (supports both single-workshop tickets and multi-workshop / bundling tickets)
+  const matchedTemplates = scored
+    .filter((item) => item.score >= 8.5)
+    .sort((a, b) => b.score - a.score)
+    .map((item) => item.tpl);
 
   const toOption = (tpl: WorkshopIdentityCardTemplate): ResolvedIdentityCardOption => ({
     key: tpl.workshopKey,
@@ -347,32 +489,80 @@ export function resolveParticipantCardTemplates(
   // Case 1: Participant ticket specifically matches one or more uploaded workshop templates
   if (matchedTemplates.length > 0) {
     const wsOptions = matchedTemplates.map(toOption);
-    // If participant also has Symposium access (e.g. "Simposium + Workshop Versus..."), offer both
-    const options = ctx.hasSymposiumTicket ? [...wsOptions, defaultOption] : wsOptions;
+    if (ctx.hasSymposiumTicket) {
+      // Bundling (e.g. "Bundling Simposium + Workshop Versus"): offer both Symposium & matched Workshop(s)
+      const options = hasCustomDefaultTemplate
+        ? [defaultOption, ...wsOptions]
+        : [...wsOptions, defaultOption];
+      return {
+        defaultOptionKey: hasCustomDefaultTemplate ? 'default' : wsOptions[0].key,
+        options,
+        ticketLabel: ctx.ticketLabel,
+        matchMode: 'bundling',
+      };
+    }
+    // Strict Workshop-only ticket (e.g. "Workshop Vet Nurse - Nurse Excellence Pass"): ONLY matched workshop(s)
     return {
       defaultOptionKey: wsOptions[0].key,
-      options,
+      options: wsOptions,
+      ticketLabel: ctx.ticketLabel,
+      matchMode: 'specific_workshop',
     };
   }
 
-  // Case 2: All-Access / VIP / Workshop Full Pass / Generic Workshop Only (no specific workshop name)
-  if (ctx.isAllAccessOrPrivileged || ctx.isWorkshopFullPass || ctx.hasGenericWorkshopKeyword) {
+  // Case 2: Workshop Full Pass or generic Workshop Only (no specific workshop name in ticket)
+  if (ctx.isWorkshopFullPass || ctx.isGenericWorkshopOnlyTicket) {
     const wsOptions = uploadedWorkshopTemplates.map(toOption);
-    if (ctx.isWorkshopFullPass || (ctx.hasGenericWorkshopKeyword && !ctx.hasSymposiumTicket)) {
+    if (ctx.hasSymposiumTicket) {
       return {
-        defaultOptionKey: wsOptions[0].key,
-        options: wsOptions,
+        defaultOptionKey: hasCustomDefaultTemplate ? 'default' : wsOptions[0].key,
+        options: hasCustomDefaultTemplate
+          ? [defaultOption, ...wsOptions]
+          : [...wsOptions, defaultOption],
+        ticketLabel: ctx.ticketLabel,
+        matchMode: 'all_access',
       };
     }
     return {
-      defaultOptionKey: 'default',
-      options: [defaultOption, ...wsOptions],
+      defaultOptionKey: wsOptions[0].key,
+      options: wsOptions,
+      ticketLabel: ctx.ticketLabel,
+      matchMode: 'workshop_full',
     };
   }
 
-  // Case 3: Symposium-only participant
+  // Case 3: All-Access / VIP / Speaker / Panitia OR Bundling Simposium + generic "Workshop"
+  if (
+    ctx.isAllAccessTicket ||
+    (ctx.hasExplicitSymposiumKeyword && ctx.hasGenericWorkshopKeyword)
+  ) {
+    const wsOptions = uploadedWorkshopTemplates.map(toOption);
+    return {
+      defaultOptionKey: hasCustomDefaultTemplate ? 'default' : wsOptions[0].key,
+      options: hasCustomDefaultTemplate
+        ? [defaultOption, ...wsOptions]
+        : [...wsOptions, defaultOption],
+      ticketLabel: ctx.ticketLabel,
+      matchMode: 'all_access',
+    };
+  }
+
+  // Case 4: Generic workshop keyword without Symposium (e.g. custom generic workshop label)
+  if (ctx.hasGenericWorkshopKeyword && !ctx.hasSymposiumTicket) {
+    const wsOptions = uploadedWorkshopTemplates.map(toOption);
+    return {
+      defaultOptionKey: wsOptions[0].key,
+      options: wsOptions,
+      ticketLabel: ctx.ticketLabel,
+      matchMode: 'workshop_full',
+    };
+  }
+
+  // Case 5: Symposium-only participant (e.g. "Simposium Full Pass", "Symposium Munas 5", "Regular")
   return {
     defaultOptionKey: 'default',
     options: [defaultOption],
+    ticketLabel: ctx.ticketLabel,
+    matchMode: 'symposium_only',
   };
 }

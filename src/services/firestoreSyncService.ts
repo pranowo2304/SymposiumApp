@@ -2,7 +2,9 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   query,
   setDoc,
@@ -116,7 +118,7 @@ function clampStringArray(val: unknown, maxItems: number, maxItemLen = 500): str
 // Quota Circuit Breaker & Diff-Only Write Helpers (saves 95%+ Firestore writes)
 // ============================================================================
 
-const QUOTA_PAUSE_STORAGE_KEY = 'simposium_firestore_write_paused_until_v1';
+const QUOTA_PAUSE_STORAGE_KEY = 'simposium_firestore_write_paused_until_v2';
 
 function computeNextDailyQuotaResetMs(): number {
   // Cloud Firestore daily free-tier quota resets at midnight Pacific Time (~08:00 UTC / 15:00 WIB).
@@ -178,16 +180,15 @@ function markQuotaErrorIfNeeded(error: unknown): void {
   }
 }
 
-async function runWriteWithStallGuard<T>(writePromise: Promise<T>, timeoutMs = 12000): Promise<T> {
+async function runWriteWithStallGuard<T>(writePromise: Promise<T>, timeoutMs = 25000): Promise<T> {
   let timerId: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timerId = setTimeout(() => {
-      // Firestore SDK retries `resource-exhausted` indefinitely in the background without rejecting.
-      // If a write stalls > 12s while online, pause automatic writes until next daily quota reset.
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        markCloudWriteQuotaExhausted();
-      }
-      reject(createQuotaExceededError());
+      reject(
+        new Error(
+          'write-timeout: Koneksi ke Cloud Firestore terlalu lama saat menyimpan batch besar. Silakan klik "Sync Cloud" untuk melanjutkan.'
+        )
+      );
     }, timeoutMs);
   });
 
@@ -659,6 +660,31 @@ function buildRegistrantDirectoryEntries(participant: Participant): Array<{
   const seenDocIds = new Set<string>();
   const entries: Array<{ lookupId: string; data: Record<string, any> }> = [];
 
+  const rawBaseTicket = (participant.ticketType || '').trim();
+  const extraTicketParts: string[] = [];
+  if (participant.customFields && typeof participant.customFields === 'object') {
+    const baseLower = rawBaseTicket.toLowerCase();
+    for (const [k, v] of Object.entries(participant.customFields)) {
+      if (!/workshop|\bws\b|hands[\s-]*on|wetlab|drylab/i.test(k)) continue;
+      const cleanedVal = String(v ?? '').trim();
+      const lowerVal = cleanedVal.toLowerCase();
+      if (
+        !cleanedVal ||
+        /^(-|0|no|none|tidak|belum|false|n\/a|na)$/i.test(lowerVal) ||
+        /^(?:tidak|tdk|ga|gak|nggak|bukan|tanpa|non|no|none|belum|without)\b/i.test(lowerVal) ||
+        /^(?:hanya\s+)?(?:simposium|symposium|munas)(?:\s+(?:only|saja|full\s*pass))?$/i.test(lowerVal)
+      ) {
+        continue;
+      }
+      if (!baseLower.includes(lowerVal)) {
+        extraTicketParts.push(cleanedVal);
+      }
+    }
+  }
+  const effectiveTicketType = extraTicketParts.length > 0
+    ? `${rawBaseTicket || 'Simposium'} + ${extraTicketParts.join(' + ')}`
+    : rawBaseTicket;
+
   for (const rawKey of rawKeys) {
     const lookupId = toFirestoreDocId(rawKey.toUpperCase(), 'reg');
     if (seenDocIds.has(lookupId)) continue;
@@ -673,7 +699,7 @@ function buildRegistrantDirectoryEntries(participant: Participant): Array<{
         title: clampStr(participant.title, 60),
         institution: clampStr(participant.institution, 200, 'RS / Faskes Peserta'),
         role: clampStr(participant.role, 100, 'Peserta'),
-        ticketType: clampStr(participant.ticketType, 120, 'Simposium Full Pass'),
+        ticketType: clampStr(effectiveTicketType, 120, 'Simposium Full Pass'),
         badgeId: clampStr(participant.badgeId || primaryIdReg, 80, lookupId),
         isActive: true,
         updatedAt: serverTimestamp(),
@@ -1202,15 +1228,14 @@ function mapCertificateTemplatesDocs(
 }
 
 /**
- * Lazy one-time fetch of workshop identity card templates (reduces initial bandwidth for 400+ users).
+ * Lazy one-time fetch of workshop identity card templates (prefers fresh server data, falls back to cache if offline).
  */
 export async function fetchWorkshopCardTemplatesOnce(): Promise<
   Record<string, WorkshopIdentityCardTemplate>
 > {
+  const q = query(collection(db, 'identity_card_templates'), where('isPublished', '==', true));
   try {
-    const snap = await getDocs(
-      query(collection(db, 'identity_card_templates'), where('isPublished', '==', true))
-    );
+    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
     return mapWorkshopCardTemplatesDocs(snap.docs);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'identity_card_templates');
@@ -1218,19 +1243,179 @@ export async function fetchWorkshopCardTemplatesOnce(): Promise<
 }
 
 /**
- * Lazy one-time fetch of E-Certificate templates (reduces initial bandwidth for 400+ users).
+ * Lazy one-time fetch of E-Certificate templates (prefers fresh server data, falls back to cache if offline).
  */
 export async function fetchCertificateTemplatesOnce(): Promise<
   Record<string, CertificateTemplate>
 > {
+  const q = query(collection(db, 'certificate_templates'), where('isPublished', '==', true));
   try {
-    const snap = await getDocs(
-      query(collection(db, 'certificate_templates'), where('isPublished', '==', true))
-    );
+    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
     return mapCertificateTemplatesDocs(snap.docs);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'certificate_templates');
   }
+}
+
+export interface FreshFirestoreCatalogSnapshot {
+  eventInfo: SymposiumInfo | null;
+  workshopCardTemplates: Record<string, WorkshopIdentityCardTemplate>;
+  certificateTemplates: Record<string, CertificateTemplate>;
+  sessions: Session[] | null;
+  speakers: Speaker[] | null;
+  exhibitors: Exhibitor[] | null;
+  rooms: Room[] | null;
+  broadcast: BroadcastNotification | null;
+  participants?: Participant[];
+  roomAttendances?: RoomAttendanceRecord[];
+}
+
+/**
+ * Force-fetches authoritative live data directly from Cloud Firestore server (bypassing stale IndexedDB/localStorage caches).
+ */
+export async function fetchFreshCatalogFromFirestoreServer(options?: {
+  includeAdminPrivate?: boolean;
+  includeTemplates?: boolean;
+}): Promise<FreshFirestoreCatalogSnapshot> {
+  const includeAdminPrivate = Boolean(options?.includeAdminPrivate);
+  const includeTemplates = options?.includeTemplates !== false;
+
+  const fetchQueryServerFirst = async (q: ReturnType<typeof query> | ReturnType<typeof collection>) => {
+    try {
+      return await getDocsFromServer(q as any);
+    } catch {
+      return await getDocs(q as any);
+    }
+  };
+
+  const [
+    eventSnap,
+    sessionsSnap,
+    speakersSnap,
+    exhibitorsSnap,
+    roomsSnap,
+    broadcastsSnap,
+    cardTemplatesSnap,
+    certTemplatesSnap,
+    participantsSnap,
+    roomAttendancesSnap,
+  ] = await Promise.all([
+    getDocFromServer(doc(db, 'event_info', 'main')).catch(() =>
+      getDoc(doc(db, 'event_info', 'main'))
+    ),
+    fetchQueryServerFirst(query(collection(db, 'sessions'), where('isPublished', '==', true))),
+    fetchQueryServerFirst(query(collection(db, 'speakers'), where('isPublished', '==', true))),
+    fetchQueryServerFirst(query(collection(db, 'exhibitors'), where('isPublished', '==', true))),
+    fetchQueryServerFirst(query(collection(db, 'rooms'), where('isPublished', '==', true))),
+    fetchQueryServerFirst(query(collection(db, 'broadcasts'), where('isPublished', '==', true))),
+    includeTemplates
+      ? fetchQueryServerFirst(
+          query(collection(db, 'identity_card_templates'), where('isPublished', '==', true))
+        )
+      : Promise.resolve(null),
+    includeTemplates
+      ? fetchQueryServerFirst(
+          query(collection(db, 'certificate_templates'), where('isPublished', '==', true))
+        )
+      : Promise.resolve(null),
+    includeAdminPrivate
+      ? fetchQueryServerFirst(collection(db, 'participants'))
+      : Promise.resolve(null),
+    includeAdminPrivate
+      ? fetchQueryServerFirst(collection(db, 'room_attendances'))
+      : Promise.resolve(null),
+  ]);
+
+  let eventInfo: SymposiumInfo | null = null;
+  if (eventSnap.exists()) {
+    const { isPublished, updatedAt, updatedBy, ...rest } = eventSnap.data() as any;
+    eventInfo = rest as SymposiumInfo;
+  }
+
+  const isSeeded = eventInfo !== null;
+
+  const sessions = !sessionsSnap.empty
+    ? sortSessionsChronologically(
+        sessionsSnap.docs.map((d) => {
+          const { isPublished, updatedAt, ...rest } = d.data() as any;
+          return rest as Session;
+        })
+      )
+    : isSeeded
+    ? []
+    : null;
+
+  const speakers = !speakersSnap.empty
+    ? speakersSnap.docs.map((d) => {
+        const { isPublished, updatedAt, ...rest } = d.data() as any;
+        return rest as Speaker;
+      })
+    : isSeeded
+    ? []
+    : null;
+
+  const exhibitors = !exhibitorsSnap.empty
+    ? exhibitorsSnap.docs.map((d) => {
+        const { isPublished, updatedAt, ...rest } = d.data() as any;
+        return rest as Exhibitor;
+      })
+    : isSeeded
+    ? []
+    : null;
+
+  const rooms = !roomsSnap.empty
+    ? roomsSnap.docs.map((d) => {
+        const { isPublished, updatedAt, ...rest } = d.data() as any;
+        return rest as Room;
+      })
+    : isSeeded
+    ? []
+    : null;
+
+  const activeBroadcasts = broadcastsSnap.docs
+    .map((d) => {
+      const { isPublished, updatedAt, ...rest } = d.data() as any;
+      return rest as BroadcastNotification;
+    })
+    .filter((b) => Date.now() - (b.timestamp || 0) < 2 * 3600 * 1000)
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+  const workshopCardTemplates = cardTemplatesSnap
+    ? mapWorkshopCardTemplatesDocs(cardTemplatesSnap.docs)
+    : {};
+  const certificateTemplates = certTemplatesSnap
+    ? mapCertificateTemplatesDocs(certTemplatesSnap.docs)
+    : {};
+
+  const result: FreshFirestoreCatalogSnapshot = {
+    eventInfo,
+    workshopCardTemplates,
+    certificateTemplates,
+    sessions,
+    speakers,
+    exhibitors,
+    rooms,
+    broadcast: activeBroadcasts[0] || null,
+  };
+
+  if (participantsSnap) {
+    result.participants = participantsSnap.docs.map((d) => {
+      const { createdAt, updatedAt, userId, ...rest } = d.data() as any;
+      return rest as Participant;
+    });
+  }
+
+  if (roomAttendancesSnap) {
+    result.roomAttendances = roomAttendancesSnap.docs.map((d) => {
+      const { updatedAt, ...rest } = d.data() as any;
+      return {
+        ...rest,
+        id: rest.id || d.id,
+      } as RoomAttendanceRecord;
+    });
+  }
+
+  return result;
 }
 
 /**
@@ -1814,7 +1999,7 @@ export async function lookupParticipantByIdRegistrantInFirestore(
   for (const lookupId of candidates) {
     try {
       const docRef = doc(db, 'registrant_directory', lookupId);
-      const snap = await getDoc(docRef);
+      const snap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
       console.log(`[lookupParticipantByIdRegistrantInFirestore] Doc path 'registrant_directory/${lookupId}' exists:`, snap.exists());
       if (snap.exists()) {
         const d = snap.data() as Record<string, any>;
@@ -2479,9 +2664,20 @@ async function executeSyncRoomAttendancesToFirestore(
   const setOps: Array<{ type: 'set'; ref: ReturnType<typeof doc>; data: any }> = [];
   const deleteOps: Array<{ type: 'delete'; ref: ReturnType<typeof doc> }> = [];
 
-  for (const rec of records) {
-    const { docId, data } = sanitizeRoomAttendancePayload(rec);
-    if (targetIds.has(docId)) continue;
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    const sanitized = sanitizeRoomAttendancePayload(rec);
+    let docId = sanitized.docId;
+    const data = sanitized.data;
+
+    if (targetIds.has(docId)) {
+      const dateTag = (rec.attendanceDate || rec.day || String(i)).replace(/[^a-zA-Z0-9]/g, '');
+      docId = toFirestoreDocId(`${docId}_${dateTag || i}`, 'att');
+      if (targetIds.has(docId)) {
+        docId = toFirestoreDocId(`${docId}_${i}`, 'att');
+      }
+      data.id = docId;
+    }
     targetIds.add(docId);
 
     const existingRaw = existingDocsMap.get(docId);
@@ -2497,10 +2693,16 @@ async function executeSyncRoomAttendancesToFirestore(
   }
 
   if (deleteOps.length > 0) {
-    await commitBatchOps(deleteOps, 'room_attendances/delete');
+    await commitBatchOps(deleteOps, 'room_attendances/delete', {
+      maxOpsPerBatch: 150,
+      timeoutMs: 30000,
+    });
   }
   if (setOps.length > 0) {
-    await commitBatchOps(setOps, 'room_attendances');
+    await commitBatchOps(setOps, 'room_attendances', {
+      maxOpsPerBatch: 150,
+      timeoutMs: 30000,
+    });
   }
 
   // Diff-only sync for non-PII per-participant attendance summary docs
@@ -2539,10 +2741,16 @@ async function executeSyncRoomAttendancesToFirestore(
     }
 
     if (sumDeleteOps.length > 0) {
-      await commitBatchOps(sumDeleteOps, 'participant_attendance_summaries/delete');
+      await commitBatchOps(sumDeleteOps, 'participant_attendance_summaries/delete', {
+        maxOpsPerBatch: 150,
+        timeoutMs: 30000,
+      });
     }
     if (sumSetOps.length > 0) {
-      await commitBatchOps(sumSetOps, 'participant_attendance_summaries');
+      await commitBatchOps(sumSetOps, 'participant_attendance_summaries', {
+        maxOpsPerBatch: 150,
+        timeoutMs: 30000,
+      });
     }
   } catch (error) {
     markQuotaErrorIfNeeded(error);

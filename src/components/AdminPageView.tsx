@@ -99,6 +99,7 @@ interface AdminPageViewProps {
   cloudSyncError?: string | null;
   lastCloudSyncedAt?: string | null;
   onForceCloudSync?: () => void;
+  onPullFromCloud?: () => void;
   onCloudAdminSignIn?: () => void;
   onCloudSignInAndSyncParticipants?: () => void;
   onOpenQRCodeModal?: () => void;
@@ -150,6 +151,7 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
   cloudSyncError = null,
   lastCloudSyncedAt = null,
   onForceCloudSync,
+  onPullFromCloud,
   onCloudAdminSignIn,
   onCloudSignInAndSyncParticipants,
   onOpenQRCodeModal,
@@ -1152,28 +1154,41 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
                 </div>
               </div>
 
-              {isCloudAdmin && onForceCloudSync ? (
-                <button
-                  type="button"
-                  onClick={onForceCloudSync}
-                  disabled={isCloudSyncing}
-                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 shrink-0"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isCloudSyncing ? 'animate-spin' : ''}`} />
-                  <span>{isCloudSyncing ? 'Mengirim ke Cloud...' : 'Kirim ke Cloud Sekarang'}</span>
-                </button>
-              ) : (
-                onCloudAdminSignIn && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onPullFromCloud && (
                   <button
                     type="button"
-                    onClick={onCloudAdminSignIn}
-                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    onClick={onPullFromCloud}
+                    disabled={isCloudSyncing}
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-100 border border-amber-400/40 font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
                   >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>Hubungkan Google Admin</span>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Muat dari Firestore</span>
                   </button>
-                )
-              )}
+                )}
+                {isCloudAdmin && onForceCloudSync ? (
+                  <button
+                    type="button"
+                    onClick={onForceCloudSync}
+                    disabled={isCloudSyncing}
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isCloudSyncing ? 'animate-spin' : ''}`} />
+                    <span>{isCloudSyncing ? 'Mengirim ke Cloud...' : 'Kirim Lokal ke Cloud'}</span>
+                  </button>
+                ) : (
+                  onCloudAdminSignIn && (
+                    <button
+                      type="button"
+                      onClick={onCloudAdminSignIn}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <LogIn className="w-3.5 h-3.5" />
+                      <span>Hubungkan Google Admin</span>
+                    </button>
+                  )
+                )}
+              </div>
             </div>
           )}
 
@@ -1204,17 +1219,30 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
                 </div>
               </div>
 
-              {onForceCloudSync && (
-                <button
-                  type="button"
-                  onClick={onForceCloudSync}
-                  disabled={isCloudSyncing}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 shrink-0"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isCloudSyncing ? 'animate-spin' : ''}`} />
-                  <span>{isCloudSyncing ? 'Menyinkronkan...' : 'Sinkronkan Ulang ke Cloud'}</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onPullFromCloud && (
+                  <button
+                    type="button"
+                    onClick={onPullFromCloud}
+                    disabled={isCloudSyncing}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-200 border border-emerald-500/40 font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Muat dari Firestore</span>
+                  </button>
+                )}
+                {onForceCloudSync && (
+                  <button
+                    type="button"
+                    onClick={onForceCloudSync}
+                    disabled={isCloudSyncing}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isCloudSyncing ? 'animate-spin' : ''}`} />
+                    <span>{isCloudSyncing ? 'Menyinkronkan...' : 'Kirim Lokal ke Cloud'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <div className="bg-rose-950/60 border border-rose-500/40 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1282,7 +1310,24 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
                   onSaveSessions(MUNAS_SESSIONS);
                   if (onSaveRooms) onSaveRooms(MUNAS_ROOMS);
                   if (onSaveSpeakers) onSaveSpeakers(Object.values(MUNAS_SPEAKERS));
-                  if (onSaveEventInfo) onSaveEventInfo(MUNAS_ADHPHKI_EVENT_INFO);
+                  if (onSaveEventInfo) {
+                    onSaveEventInfo({
+                      ...MUNAS_ADHPHKI_EVENT_INFO,
+                      logoUrl: eventInfo.logoUrl || MUNAS_ADHPHKI_EVENT_INFO.logoUrl,
+                      themeColor: eventInfo.themeColor || MUNAS_ADHPHKI_EVENT_INFO.themeColor,
+                      customIdentityCardUrl: eventInfo.customIdentityCardUrl,
+                      identityCardLayout: eventInfo.identityCardLayout,
+                      workshopIdentityCardTemplates: eventInfo.workshopIdentityCardTemplates,
+                      certificateTemplates: eventInfo.certificateTemplates,
+                      certificateReleaseStatus: eventInfo.certificateReleaseStatus,
+                      autoSessionReminder: eventInfo.autoSessionReminder,
+                      workshopRundownPdfs: eventInfo.workshopRundownPdfs,
+                      workshopMaterials: eventInfo.workshopMaterials,
+                      contactEmail: eventInfo.contactEmail || MUNAS_ADHPHKI_EVENT_INFO.contactEmail,
+                      contactPhone: eventInfo.contactPhone || MUNAS_ADHPHKI_EVENT_INFO.contactPhone,
+                      websiteUrl: eventInfo.websiteUrl || MUNAS_ADHPHKI_EVENT_INFO.websiteUrl,
+                    });
+                  }
                   showToast("Jadwal & Master KIVNAHK IV & MUNAS V ADHPHKI (2 Workshop 28 Nov, Ballroom Amartapura A & B, Antareja & Wisanggeni Room) berhasil diterapkan!");
                 }}
                 className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-md flex items-center gap-1.5 transition-all cursor-pointer"
@@ -1792,7 +1837,24 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
                     onSaveSessions(MUNAS_SESSIONS);
                     if (onSaveRooms) onSaveRooms(MUNAS_ROOMS);
                     if (onSaveSpeakers) onSaveSpeakers(Object.values(MUNAS_SPEAKERS));
-                    if (onSaveEventInfo) onSaveEventInfo(MUNAS_ADHPHKI_EVENT_INFO);
+                    if (onSaveEventInfo) {
+                      onSaveEventInfo({
+                        ...MUNAS_ADHPHKI_EVENT_INFO,
+                        logoUrl: eventInfo.logoUrl || MUNAS_ADHPHKI_EVENT_INFO.logoUrl,
+                        themeColor: eventInfo.themeColor || MUNAS_ADHPHKI_EVENT_INFO.themeColor,
+                        customIdentityCardUrl: eventInfo.customIdentityCardUrl,
+                        identityCardLayout: eventInfo.identityCardLayout,
+                        workshopIdentityCardTemplates: eventInfo.workshopIdentityCardTemplates,
+                        certificateTemplates: eventInfo.certificateTemplates,
+                        certificateReleaseStatus: eventInfo.certificateReleaseStatus,
+                        autoSessionReminder: eventInfo.autoSessionReminder,
+                        workshopRundownPdfs: eventInfo.workshopRundownPdfs,
+                        workshopMaterials: eventInfo.workshopMaterials,
+                        contactEmail: eventInfo.contactEmail || MUNAS_ADHPHKI_EVENT_INFO.contactEmail,
+                        contactPhone: eventInfo.contactPhone || MUNAS_ADHPHKI_EVENT_INFO.contactPhone,
+                        websiteUrl: eventInfo.websiteUrl || MUNAS_ADHPHKI_EVENT_INFO.websiteUrl,
+                      });
+                    }
                     showToast("Jadwal & Master KIVNAHK IV & MUNAS V ADHPHKI berhasil diterapkan!");
                   }}
                   className="px-3 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-md shrink-0 cursor-pointer"
@@ -3587,6 +3649,7 @@ export const AdminPageView: React.FC<AdminPageViewProps> = ({
         rooms={rooms}
         onSaveSpeakers={onSaveSpeakers}
         onSaveRooms={onSaveRooms}
+        eventInfo={eventInfo}
         onSaveEventInfo={onSaveEventInfo}
         initialMode={sessionModalMode}
         initialFilter={sessionModalFilter}

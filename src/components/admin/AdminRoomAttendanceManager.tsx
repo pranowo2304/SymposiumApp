@@ -32,18 +32,24 @@ import type {
 } from '../../types';
 import {
   buildParticipantRegistrationIndex,
+  deduplicateExactRoomAttendances,
   detectRoomAttendanceColumnMapping,
   downloadRoomAttendanceTemplateXlsx,
   exportRoomAttendancesToCsv,
   exportRoomAttendancesToXlsx,
   extractRoomAttendanceTableFromText,
   extractRoomAttendanceTableFromWorksheet,
+  findSessionByAttendanceDate,
   importRoomAttendancesWithMapping,
   makeRoomAttendanceDedupKey,
   makeRoomAttendanceRecordId,
   matchParticipantByRegistrationNumber,
   normalizeAttendanceRoomName,
+  resolveAttendanceDayFromDate,
+  sortAttendanceChronologically,
+  stripLeadingDateFromCheckInTime,
   syncRoomAttendancesWithParticipants,
+  type RoomAttendanceDuplicateStrategy,
   type RoomAttendanceMappingTarget,
 } from '../../utils/roomAttendance';
 import { extractParticipantIdRegistrant } from '../../data/participantData';
@@ -119,8 +125,10 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
   const [importSelectedSessionId, setImportSelectedSessionId] = useState<string>(
     sessions[0]?.id || ''
   );
+  const [isImportSessionLocked, setIsImportSessionLocked] = useState<boolean>(false);
   const [importRoomOverride, setImportRoomOverride] = useState<string>('');
-  const [duplicateStrategy, setDuplicateStrategy] = useState<'update' | 'skip'>('update');
+  const [duplicateStrategy, setDuplicateStrategy] =
+    useState<RoomAttendanceDuplicateStrategy>('update');
   const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
   const [excelWorkbook, setExcelWorkbook] = useState<XLSX.WorkBook | null>(null);
   const [excelSheetNames, setExcelSheetNames] = useState<string[]>([]);
@@ -137,6 +145,7 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
     skippedInvalid: number;
     matchedWithParticipants: number;
     unmatchedCount: number;
+    totalRecords: number;
   } | null>(null);
 
   // Delete confirmation modal
@@ -144,11 +153,17 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
     | { mode: 'single'; record: RoomAttendanceRecord }
     | { mode: 'selected'; ids: string[] }
     | { mode: 'session'; sessionId: string; sessionTitle: string; count: number }
+    | { mode: 'duplicates'; removedCount: number; duplicateGroupCount: number }
     | { mode: 'all' }
     | null
   >(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const exactDuplicateSummary = useMemo(
+    () => deduplicateExactRoomAttendances(records),
+    [records]
+  );
 
   const participantIndex = useMemo(
     () => buildParticipantRegistrationIndex(participants),
@@ -208,10 +223,10 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
     };
   }, [records]);
 
-  // Filtered records for table
+  // Filtered records for table (sorted from earliest day/date & time to latest)
   const filteredRecords = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    return records.filter((rec) => {
+    const filtered = records.filter((rec) => {
       if (sessionFilter !== 'all' && rec.sessionId !== sessionFilter) return false;
       if (roomFilter !== 'all' && rec.room !== roomFilter) return false;
       if (syncFilter !== 'all' && rec.syncStatus !== syncFilter) return false;
@@ -227,6 +242,7 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
         (rec.notes || '').toLowerCase().includes(q)
       );
     });
+    return sortAttendanceChronologically(filtered);
   }, [records, searchTerm, sessionFilter, roomFilter, syncFilter]);
 
   // Session recap grouping
@@ -379,8 +395,9 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
 
   const resetImportModalState = (preselectSessionId?: string) => {
     setImportInputTab('file');
-    setImportTargetMode(preselectSessionId ? 'single_session' : 'single_session');
+    setImportTargetMode('single_session');
     setImportSelectedSessionId(preselectSessionId || sessions[0]?.id || '');
+    setIsImportSessionLocked(Boolean(preselectSessionId));
     setImportRoomOverride('');
     setDuplicateStrategy('update');
     setLoadedFileName(null);
@@ -407,10 +424,26 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
     setColumnMapping(detected);
     setImportError(null);
     setImportSummaryNotice(null);
-    // If the file clearly contains a session column and user hasn't forced a specific session via recap button,
-    // allow easy switching; keep current targetMode unless session column is present and no session selected.
-    if (detected.includes('sessionRef') && !importSelectedSessionId) {
-      setImportTargetMode('from_column');
+
+    if (!isImportSessionLocked) {
+      if (detected.includes('sessionRef')) {
+        setImportTargetMode('from_column');
+      } else {
+        const dateColIdx = detected.indexOf('attendanceDate');
+        const roomColIdx = detected.indexOf('room');
+        if (dateColIdx >= 0) {
+          for (const sampleRow of rows.slice(0, 15)) {
+            const rawDate = (sampleRow[dateColIdx] || '').trim();
+            if (!rawDate) continue;
+            const rawRoom = roomColIdx >= 0 ? (sampleRow[roomColIdx] || '').trim() : '';
+            const matchedByDate = findSessionByAttendanceDate(rawDate, sessions, rawRoom);
+            if (matchedByDate) {
+              setImportSelectedSessionId(matchedByDate.id);
+              break;
+            }
+          }
+        }
+      }
     }
   };
 
@@ -540,9 +573,12 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
       skippedInvalid: importPreview.skippedInvalid,
       matchedWithParticipants: importPreview.matchedWithParticipants,
       unmatchedCount: importPreview.unmatchedCount,
+      totalRecords: importPreview.records.length,
     });
     onShowToast(
-      `Impor absensi berhasil: ${importPreview.imported} baru, ${importPreview.updated} diperbarui (${importPreview.matchedWithParticipants} tersinkron dengan Master Peserta).`
+      `Impor absensi berhasil: ${importPreview.imported} data baru tersimpan${
+        importPreview.updated > 0 ? `, ${importPreview.updated} duplikat diperbarui` : ''
+      } (Total tersimpan: ${importPreview.records.length} data).`
     );
   };
 
@@ -578,20 +614,41 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
       ? extractParticipantIdRegistrant(matched) || matched.badgeId || cleanedReg
       : cleanedReg;
 
-    const dedupKey = makeRoomAttendanceDedupKey(targetSession.id, canonicalReg);
+    const resolvedManualDate = (
+      manualAttendanceDate.trim() ||
+      targetSession.date ||
+      new Date().toISOString().split('T')[0]
+    ).slice(0, 40);
+    const resolvedManualRoom = normalizeAttendanceRoomName(
+      manualRoomOverride.trim() || targetSession.room
+    );
+
+    const dedupKey = makeRoomAttendanceDedupKey(
+      targetSession.id,
+      canonicalReg,
+      resolvedManualDate,
+      resolvedManualRoom
+    );
     const existingIdx = records.findIndex(
-      (r) => makeRoomAttendanceDedupKey(r.sessionId, r.registrationNumber) === dedupKey
+      (r) =>
+        makeRoomAttendanceDedupKey(r.sessionId, r.registrationNumber, r.attendanceDate, r.room) ===
+        dedupKey
     );
 
     const newRecord: RoomAttendanceRecord = {
       id:
         existingIdx >= 0
           ? records[existingIdx].id
-          : makeRoomAttendanceRecordId(targetSession.id, canonicalReg),
+          : makeRoomAttendanceRecordId(
+              targetSession.id,
+              canonicalReg,
+              resolvedManualDate,
+              resolvedManualRoom
+            ),
       sessionId: targetSession.id,
       sessionTitle: targetSession.title,
-      day: targetSession.day,
-      room: normalizeAttendanceRoomName(manualRoomOverride.trim() || targetSession.room),
+      day: resolveAttendanceDayFromDate(resolvedManualDate, sessions) || targetSession.day,
+      room: resolvedManualRoom,
       registrationNumber: canonicalReg.slice(0, 80),
       ...(matched ? { participantId: matched.id } : {}),
       participantName: (
@@ -603,11 +660,7 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
       participantRole: (matched?.role || '').slice(0, 100),
       participantTicketType: (matched?.ticketType || '').slice(0, 120),
       badgeId: (matched?.badgeId || canonicalReg).slice(0, 80),
-      attendanceDate: (
-        manualAttendanceDate.trim() ||
-        targetSession.date ||
-        new Date().toISOString().split('T')[0]
-      ).slice(0, 40),
+      attendanceDate: resolvedManualDate,
       checkInTime: (
         manualTime.trim() ||
         new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'
@@ -654,8 +707,11 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
 
     const updated = records.map((rec) => {
       if (rec.id !== editingRecord.id) return rec;
+      const nextAttendanceDate = editAttendanceDate.trim().slice(0, 40) || rec.attendanceDate;
       return {
         ...rec,
+        day:
+          resolveAttendanceDayFromDate(nextAttendanceDate || editCheckInTime, sessions) || rec.day,
         room: normalizeAttendanceRoomName(editRoom.trim() || rec.room).slice(0, 120),
         registrationNumber: canonicalReg.slice(0, 80),
         participantId: matched?.id,
@@ -668,7 +724,7 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
           ? matched.ticketType || ''
           : rec.participantTicketType || '',
         badgeId: matched ? matched.badgeId || canonicalReg : canonicalReg,
-        attendanceDate: editAttendanceDate.trim().slice(0, 40) || rec.attendanceDate,
+        attendanceDate: nextAttendanceDate,
         checkInTime: editCheckInTime.trim() || rec.checkInTime,
         status: editStatus,
         syncStatus: matched ? ('synced' as const) : ('unmatched' as const),
@@ -700,6 +756,13 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
       onRecordsChange(records.filter((r) => r.sessionId !== deleteConfirm.sessionId));
       setSelectedIds([]);
       onShowToast(`Seluruh absensi pada "${deleteConfirm.sessionTitle}" dihapus.`);
+    } else if (deleteConfirm.mode === 'duplicates') {
+      const cleaned = deduplicateExactRoomAttendances(records);
+      onRecordsChange(cleaned.records);
+      setSelectedIds([]);
+      onShowToast(
+        `${cleaned.removedCount} data absensi ganda dihapus (tersisa ${cleaned.records.length} data unik).`
+      );
     } else if (deleteConfirm.mode === 'all') {
       onRecordsChange([]);
       setSelectedIds([]);
@@ -786,6 +849,37 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
           >
             <RefreshCw className="w-3.5 h-3.5 shrink-0" />
             <span>Sinkronkan Nomor Registrasi</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (exactDuplicateSummary.removedCount === 0) {
+                onShowToast(
+                  'Tidak ada data ganda dengan No. Registrasi, ruangan, tanggal, dan jam yang sama.'
+                );
+                return;
+              }
+              setDeleteConfirm({
+                mode: 'duplicates',
+                removedCount: exactDuplicateSummary.removedCount,
+                duplicateGroupCount: exactDuplicateSummary.duplicateGroupCount,
+              });
+            }}
+            className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap border ${
+              exactDuplicateSummary.removedCount > 0
+                ? 'bg-amber-600/20 hover:bg-amber-600/30 text-amber-200 border-amber-500/40'
+                : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+            }`}
+            title="Hapus salah satu data absensi ganda yang memiliki No. Registrasi, ruangan, tanggal, dan jam sama"
+          >
+            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Hapus Duplikat
+              {exactDuplicateSummary.removedCount > 0
+                ? ` (${exactDuplicateSummary.removedCount})`
+                : ''}
+            </span>
           </button>
 
           <button
@@ -1145,7 +1239,12 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
                           <div className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
                             <span>{rec.room}</span>
                             <span aria-hidden="true">·</span>
-                            <span>{rec.day}</span>
+                            <span>
+                              {resolveAttendanceDayFromDate(
+                                rec.attendanceDate || rec.checkInTime,
+                                sessions
+                              ) || rec.day}
+                            </span>
                           </div>
                         </td>
                         <td className="py-3 px-3 align-top whitespace-nowrap">
@@ -1155,7 +1254,9 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
                             </div>
                           )}
                           <div className="font-mono text-slate-200 tabular-nums">
-                            {rec.checkInTime}
+                            {rec.attendanceDate
+                              ? stripLeadingDateFromCheckInTime(rec.checkInTime)
+                              : rec.checkInTime}
                           </div>
                           <div
                             className={`text-[11px] font-semibold mt-0.5 ${
@@ -1567,16 +1668,21 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
                       3. Pemetaan Kolom &amp; Pratinjau Sinkronisasi ({parsedRows.length} baris terdeteksi)
                     </label>
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-slate-400">Jika duplikat di sesi sama:</span>
+                      <span className="text-[11px] text-slate-400">
+                        Jika peserta sama di sesi &amp; ruangan sama:
+                      </span>
                       <select
                         value={duplicateStrategy}
                         onChange={(e) =>
-                          setDuplicateStrategy(e.target.value as 'update' | 'skip')
+                          setDuplicateStrategy(e.target.value as RoomAttendanceDuplicateStrategy)
                         }
                         className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
                       >
-                        <option value="update">Perbarui data lama</option>
+                        <option value="update">Gabung &amp; perbarui data lama</option>
                         <option value="skip">Lewati duplikat</option>
+                        <option value="keep_all">
+                          Simpan semua baris (termasuk scan ulang / beda jam)
+                        </option>
                       </select>
                     </div>
                   </div>
@@ -1621,9 +1727,12 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
                     <div className="space-y-3">
                       <div className="bg-slate-950 border border-slate-800 rounded-xl grid grid-cols-2 sm:grid-cols-4 divide-x divide-slate-800">
                         <div className="p-3">
-                          <div className="text-[11px] text-slate-400">Baris Baru / Update</div>
+                          <div className="text-[11px] text-slate-400">Data Baru Ditambahkan</div>
                           <div className="font-mono font-bold text-base text-white tabular-nums mt-0.5">
-                            {importPreview.imported + importPreview.updated}
+                            {importPreview.imported}
+                          </div>
+                          <div className="text-[10px] text-slate-500 tabular-nums">
+                            Total akhir: {importPreview.records.length} data
                           </div>
                         </div>
                         <div className="p-3">
@@ -1644,8 +1753,38 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
                             {importPreview.updated + importPreview.skippedDuplicates} /{' '}
                             {importPreview.skippedInvalid}
                           </div>
+                          {importPreview.intraFileDuplicates > 0 && (
+                            <div className="text-[10px] text-amber-400/90 tabular-nums">
+                              {importPreview.intraFileDuplicates} ganda di file ini
+                            </div>
+                          )}
                         </div>
                       </div>
+
+                      {duplicateStrategy !== 'keep_all' &&
+                        importPreview.updated + importPreview.skippedDuplicates > 0 && (
+                          <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/30 text-amber-200 flex items-start gap-2 text-xs">
+                            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                            <span>
+                              Terdeteksi{' '}
+                              <strong className="text-white tabular-nums">
+                                {importPreview.updated + importPreview.skippedDuplicates}
+                              </strong>{' '}
+                              baris duplikat dengan No. Registrasi, sesi, tanggal, dan ruangan yang
+                              sama
+                              {importPreview.intraFileDuplicates > 0
+                                ? ` (${importPreview.intraFileDuplicates} di antaranya scan ulang di dalam file ini)`
+                                : ''}
+                              , sehingga data baru yang bertambah adalah{' '}
+                              <strong className="text-white tabular-nums">
+                                {importPreview.imported}
+                              </strong>{' '}
+                              dari {parsedRows.length} baris. Jika ingin menyimpan semua baris scan
+                              secara terpisah, ubah opsi di atas menjadi{' '}
+                              <strong className="text-amber-100">Simpan semua baris</strong>.
+                            </span>
+                          </div>
+                        )}
 
                       {/* Preview Rows Table */}
                       <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950">
@@ -1696,19 +1835,29 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
                                   </td>
                                   <td className="py-2 px-3 text-slate-300">
                                     <div className="truncate max-w-[200px]">{row.sessionTitle}</div>
-                                    <div className="text-[11px] text-slate-500">{row.room}</div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {row.day} · {row.room}
+                                    </div>
                                   </td>
                                   <td className="py-2 px-3 font-mono text-emerald-300 tabular-nums whitespace-nowrap">
                                     {row.attendanceDate || '-'}
                                   </td>
                                   <td className="py-2 px-3 font-mono text-slate-300 tabular-nums whitespace-nowrap">
-                                    {row.checkInTime}
+                                    {row.attendanceDate
+                                      ? stripLeadingDateFromCheckInTime(row.checkInTime)
+                                      : row.checkInTime}
                                   </td>
                                   <td className="py-2 px-3 text-slate-300 whitespace-nowrap">
                                     {row.status}
                                     {row.isDuplicate && (
                                       <span className="text-sky-400 text-[11px] ml-1.5">
-                                        ({duplicateStrategy === 'skip' ? 'Lewati' : 'Update'})
+                                        (
+                                        {duplicateStrategy === 'skip'
+                                          ? 'Lewati'
+                                          : duplicateStrategy === 'keep_all'
+                                            ? 'Jam Sama · Update'
+                                            : 'Update'}
+                                        )
                                       </span>
                                     )}
                                   </td>
@@ -1733,8 +1882,9 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
                     </div>
                     <div className="text-xs text-emerald-200/90 tabular-nums">
                       {importSummaryNotice.imported} data baru · {importSummaryNotice.updated}{' '}
-                      diperbarui · {importSummaryNotice.matchedWithParticipants} tersinkron dengan
-                      Master Peserta · {importSummaryNotice.unmatchedCount} belum cocok.
+                      diperbarui · Total tersimpan: {importSummaryNotice.totalRecords} data ·{' '}
+                      {importSummaryNotice.matchedWithParticipants} tersinkron dengan Master
+                      Peserta · {importSummaryNotice.unmatchedCount} belum cocok.
                     </div>
                   </div>
                 </div>
@@ -1763,7 +1913,9 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
                 <span>
                   Simpan &amp; Sinkronkan
                   {importPreview
-                    ? ` (${importPreview.imported + importPreview.updated} Baris)`
+                    ? ` (${importPreview.imported} Baru${
+                        importPreview.updated > 0 ? `, ${importPreview.updated} Update` : ''
+                      })`
                     : ''}
                 </span>
               </button>
@@ -2098,6 +2250,8 @@ export const AdminRoomAttendanceManager: React.FC<AdminRoomAttendanceManagerProp
                     ? `Hapus ${deleteConfirm.ids.length} catatan kehadiran terpilih?`
                     : deleteConfirm.mode === 'session'
                     ? `Hapus seluruh ${deleteConfirm.count} catatan kehadiran pada kegiatan "${deleteConfirm.sessionTitle}"?`
+                    : deleteConfirm.mode === 'duplicates'
+                    ? `Hapus ${deleteConfirm.removedCount} data absensi ganda dari ${deleteConfirm.duplicateGroupCount} kelompok yang memiliki No. Registrasi, ruangan, tanggal, dan jam sama? Hanya 1 data terbaik yang akan dipertahankan untuk setiap kombinasi.`
                     : `Kosongkan seluruh ${records.length} catatan absensi ruangan?`}
                 </p>
               </div>

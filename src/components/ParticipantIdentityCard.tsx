@@ -27,9 +27,11 @@ export const ParticipantIdentityCard: React.FC<ParticipantIdentityCardProps> = (
     () => cardResolution.defaultOptionKey
   );
 
+  const optionKeysSignature = cardResolution.options.map((o) => o.key).join('|');
+
   useEffect(() => {
     setSelectedTemplateKey(cardResolution.defaultOptionKey);
-  }, [cardResolution.defaultOptionKey, participant.id, participant.ticketType]);
+  }, [cardResolution.defaultOptionKey, optionKeysSignature, participant.id, participant.ticketType]);
 
   const activeCardOption = useMemo(
     () =>
@@ -101,39 +103,28 @@ export const ParticipantIdentityCard: React.FC<ParticipantIdentityCardProps> = (
 
   return (
     <div className="space-y-3">
-      {/* Multi-template switcher when participant qualifies for multiple uploaded ID card designs */}
-      {cardResolution.options.length > 1 ? (
-        <div className="space-y-1.5 bg-slate-950/90 p-2 rounded-xl border border-slate-800">
-          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">
-            Pilih Desain Kartu ID ({cardResolution.options.length} Tersedia):
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {cardResolution.options.map((opt) => {
-              const isSelected = opt.key === activeCardOption.key;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setSelectedTemplateKey(opt.key)}
-                  className={`flex-1 min-w-[110px] py-1.5 px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer truncate ${
-                    isSelected
-                      ? 'bg-sky-600 text-white shadow-xs'
-                      : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
-                  }`}
-                  title={opt.label}
-                >
-                  {opt.shortLabel}
-                </button>
-              );
-            })}
-          </div>
+      {cardResolution.options.length > 1 && (
+        <div className="flex flex-wrap gap-1.5">
+          {cardResolution.options.map((opt) => {
+            const isSelected = opt.key === activeCardOption.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setSelectedTemplateKey(opt.key)}
+                className={`flex-1 min-w-[110px] py-1.5 px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer truncate ${
+                  isSelected
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'bg-white text-slate-700 hover:bg-emerald-100/70 border border-emerald-200'
+                }`}
+                title={opt.label}
+              >
+                {opt.shortLabel}
+              </button>
+            );
+          })}
         </div>
-      ) : activeCardOption.isWorkshop ? (
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-sky-500/15 border border-sky-500/30 text-[11px] text-sky-200">
-          <span className="font-semibold">Desain Kartu Workshop:</span>
-          <span className="font-extrabold text-white truncate">{activeCardOption.shortLabel}</span>
-        </div>
-      ) : null}
+      )}
 
       <div
         style={{ containerType: 'inline-size' }}
@@ -141,6 +132,7 @@ export const ParticipantIdentityCard: React.FC<ParticipantIdentityCardProps> = (
       >
           {activeTemplateUrl ? (
             <img
+              key={activeTemplateUrl}
               src={activeTemplateUrl}
               alt={`Template Kartu Identitas ${activeCardOption.label}`}
               className="absolute inset-0 w-full h-full object-cover"

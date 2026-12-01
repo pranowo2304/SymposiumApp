@@ -13,6 +13,7 @@ import {
   seedInitialCatalogIfEmpty,
   subscribePublicCatalog,
   subscribeUserPrivateData,
+  fetchFreshCatalogFromFirestoreServer,
   fetchWorkshopCardTemplatesOnce,
   fetchCertificateTemplatesOnce,
   subscribeWorkshopCardTemplates,
@@ -90,6 +91,8 @@ import {
   getStoredRoomAttendances,
   saveStoredRoomAttendances,
   migrateRoomAttendanceRoomNames,
+  migrateRoomAttendanceDaysByDate,
+  deduplicateExactRoomAttendances,
   syncRoomAttendancesWithParticipants,
   toAnalyticsAttendanceRecords,
   getLocalParticipantRoomAttendances,
@@ -194,12 +197,19 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [isCloudAdmin, setIsCloudAdmin] = useState<boolean>(false);
+  const isCloudAdminRef = useRef<boolean>(false);
+  isCloudAdminRef.current = isCloudAdmin;
   const [isCloudSyncing, setIsCloudSyncing] = useState<boolean>(false);
   const [unsyncedCollections, setUnsyncedCollections] = useState<DirtyCollectionKey[]>(() =>
     getDirtyCollections()
   );
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const [lastCloudSyncedAt, setLastCloudSyncedAt] = useState<string | null>(null);
+
+  const shouldPauseCloudSnapshot = (key: DirtyCollectionKey): boolean => {
+    if (inFlightCloudSyncRef.current[key] > 0) return true;
+    return isCloudAdminRef.current && isDirtyLocal(key);
+  };
 
   const refreshUnsyncedCollections = () => {
     setUnsyncedCollections(getDirtyCollections());
@@ -519,8 +529,12 @@ export default function App() {
   // Tracks active in-flight Firestore mutations per collection so intermediate onSnapshot echoes
   // never roll back rapid deletions, edits, or multi-batch Excel imports before cloud commit finishes.
   const inFlightCloudSyncRef = useRef<
-    Record<'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants' | 'roomAttendances', number>
+    Record<
+      'eventInfo' | 'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants' | 'roomAttendances',
+      number
+    >
   >({
+    eventInfo: 0,
     sessions: 0,
     speakers: 0,
     exhibitors: 0,
@@ -533,7 +547,7 @@ export default function App() {
     'Kuota tulis harian gratis Cloud Firestore habis (reset otomatis besok). Data Anda tetap aman tersimpan di perangkat ini.';
 
   const runTrackedCatalogSync = (
-    key: 'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants' | 'roomAttendances',
+    key: 'eventInfo' | 'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants' | 'roomAttendances',
     syncFn: () => Promise<void>,
     errorToast: string
   ) => {
@@ -543,10 +557,11 @@ export default function App() {
       showToast(QUOTA_EXCEEDED_TOAST);
       return;
     }
-    clearDirtyAndRefresh(key);
+    markDirtyAndRefresh(key);
     inFlightCloudSyncRef.current[key] += 1;
     syncFn()
       .then(() => {
+        clearDirtyAndRefresh(key);
         markCloudSyncSuccess();
       })
       .catch((err) => {
@@ -578,31 +593,17 @@ export default function App() {
       console.error('Failed saving event info locally:', e);
       showToast('Peringatan: Ukuran data terlalu besar untuk penyimpanan lokal browser.');
     }
-    if (isCloudAdmin && !isCloudWriteQuotaExhausted()) {
-      clearDirtyAndRefresh('eventInfo');
-      saveEventInfoToFirestore(newEventInfo, firebaseUser?.uid)
-        .then(() => {
-          markCloudSyncSuccess();
-        })
-        .catch((err) => {
-          console.error('Firestore eventInfo sync failed:', err);
-          markDirtyAndRefresh('eventInfo');
-          const msg = isFirestoreQuotaError(err)
-            ? QUOTA_EXCEEDED_TOAST
-            : 'Gagal menyimpan pengaturan event & logo ke Cloud Database.';
-          setCloudSyncError(msg);
-          showToast(msg);
-        });
+    if (isCloudAdmin) {
+      runTrackedCatalogSync(
+        'eventInfo',
+        () => saveEventInfoToFirestore(newEventInfo, firebaseUser?.uid),
+        'Gagal menyimpan pengaturan event & logo ke Cloud Database.'
+      );
     } else {
       markDirtyAndRefresh('eventInfo');
-      if (isCloudAdmin && isCloudWriteQuotaExhausted()) {
-        setCloudSyncError(QUOTA_EXCEEDED_TOAST);
-        showToast(QUOTA_EXCEEDED_TOAST);
-      } else {
-        const msg = 'Perubahan belum terkirim ke Cloud. Silakan hubungkan akun Google Admin.';
-        setCloudSyncError(msg);
-        showToast(msg);
-      }
+      const msg = 'Perubahan belum terkirim ke Cloud. Silakan hubungkan akun Google Admin.';
+      setCloudSyncError(msg);
+      showToast(msg);
     }
   };
 
@@ -953,76 +954,16 @@ export default function App() {
               markCloudSyncSuccess();
               showToast('Database Cloud Firestore berhasil diinisialisasi!');
             } else {
-              const syncedLabels: string[] = [];
-              if (isDirtyLocal('eventInfo')) {
-                await saveEventInfoToFirestore(latestCatalogRef.current.eventInfo, user.uid);
-                clearDirtyAndRefresh('eventInfo');
-                syncedLabels.push('Pengaturan Event');
-              }
-              if (isDirtyLocal('sessions')) {
-                inFlightCloudSyncRef.current.sessions += 1;
-                try {
-                  await syncSessionsToFirestore(latestCatalogRef.current.sessions);
-                  clearDirtyAndRefresh('sessions');
-                  syncedLabels.push('Jadwal');
-                } finally {
-                  inFlightCloudSyncRef.current.sessions = Math.max(0, inFlightCloudSyncRef.current.sessions - 1);
-                }
-              }
-              if (isDirtyLocal('speakers')) {
-                inFlightCloudSyncRef.current.speakers += 1;
-                try {
-                  await syncSpeakersToFirestore(latestCatalogRef.current.speakers);
-                  clearDirtyAndRefresh('speakers');
-                  syncedLabels.push('Pembicara');
-                } finally {
-                  inFlightCloudSyncRef.current.speakers = Math.max(0, inFlightCloudSyncRef.current.speakers - 1);
-                }
-              }
-              if (isDirtyLocal('exhibitors')) {
-                inFlightCloudSyncRef.current.exhibitors += 1;
-                try {
-                  await syncExhibitorsToFirestore(latestCatalogRef.current.exhibitors);
-                  clearDirtyAndRefresh('exhibitors');
-                  syncedLabels.push('Pameran');
-                } finally {
-                  inFlightCloudSyncRef.current.exhibitors = Math.max(0, inFlightCloudSyncRef.current.exhibitors - 1);
-                }
-              }
-              if (isDirtyLocal('rooms')) {
-                inFlightCloudSyncRef.current.rooms += 1;
-                try {
-                  await syncRoomsToFirestore(latestCatalogRef.current.rooms);
-                  clearDirtyAndRefresh('rooms');
-                  syncedLabels.push('Ruangan');
-                } finally {
-                  inFlightCloudSyncRef.current.rooms = Math.max(0, inFlightCloudSyncRef.current.rooms - 1);
-                }
-              }
-              if (isDirtyLocal('roomAttendances')) {
-                inFlightCloudSyncRef.current.roomAttendances += 1;
-                try {
-                  await syncRoomAttendancesToFirestore(latestCatalogRef.current.roomAttendances);
-                  clearDirtyAndRefresh('roomAttendances');
-                  syncedLabels.push('Absensi Ruangan');
-                } finally {
-                  inFlightCloudSyncRef.current.roomAttendances = Math.max(
-                    0,
-                    inFlightCloudSyncRef.current.roomAttendances - 1
-                  );
-                }
-              }
-              if (syncedLabels.length > 0) {
-                markCloudSyncSuccess();
-                showToast(`Perubahan lokal (${syncedLabels.join(', ')}) disinkronkan ke Cloud!`);
-              }
+              // Never silently overwrite Firestore with stale browser localStorage on login.
+              // Refresh dirty state so Admin can explicitly choose "Muat dari Firestore" or "Kirim ke Cloud".
+              refreshUnsyncedCollections();
             }
           } catch (syncErr) {
-            console.error('Auto-sync dirty local changes failed:', syncErr);
+            console.error('Initial catalog check failed:', syncErr);
             setCloudSyncError(
               isFirestoreQuotaError(syncErr)
                 ? QUOTA_EXCEEDED_TOAST
-                : 'Sebagian perubahan lokal belum tersinkron ke Cloud. Klik "Kirim ke Cloud Sekarang".'
+                : 'Gagal memeriksa koneksi Cloud Firestore. Klik "Muat dari Firestore" atau coba lagi.'
             );
             refreshUnsyncedCollections();
           } finally {
@@ -1053,38 +994,42 @@ export default function App() {
   const cardTemplatesLoadedRef = useRef<boolean>(false);
   const certTemplatesLoadedRef = useRef<boolean>(false);
 
-  // 2. Real-Time Public Conference Catalog Subscription (All Users — excludes heavy base64 templates)
+  const applyCloudEventInfo = (info: SymposiumInfo) => {
+    setEventInfo((prev) => {
+      const mergedInfo: SymposiumInfo = {
+        ...SYMPOSIUM_INFO,
+        ...info,
+        workshopIdentityCardTemplates:
+          info.workshopIdentityCardTemplates ?? prev.workshopIdentityCardTemplates,
+        certificateTemplates:
+          info.certificateTemplates ?? prev.certificateTemplates,
+        dates: {
+          ...SYMPOSIUM_INFO.dates,
+          ...(info.dates || {}),
+          workshop:
+            !info.dates?.workshop || info.dates.workshop === 'Sabtu, 28 November 2026'
+              ? '28 November 2026'
+              : info.dates.workshop,
+          munasSymposium:
+            info.dates?.munasSymposium || '29 November 2026 - 1 Desember 2026',
+        },
+      };
+      persistLightweightEventInfo(mergedInfo);
+      return mergedInfo;
+    });
+  };
+
+  // 2. Real-Time Public Conference Catalog Subscription + Server-First Refresh (All Users)
   useEffect(() => {
     const unsubscribeCatalog = subscribePublicCatalog({
       onEventInfo: (info) => {
-        if (isDirtyLocal('eventInfo')) {
+        if (shouldPauseCloudSnapshot('eventInfo')) {
           return;
         }
-        setEventInfo((prev) => {
-          const mergedInfo: SymposiumInfo = {
-            ...SYMPOSIUM_INFO,
-            ...info,
-            workshopIdentityCardTemplates:
-              info.workshopIdentityCardTemplates ?? prev.workshopIdentityCardTemplates,
-            certificateTemplates:
-              info.certificateTemplates ?? prev.certificateTemplates,
-            dates: {
-              ...SYMPOSIUM_INFO.dates,
-              ...(info.dates || {}),
-              workshop:
-                !info.dates?.workshop || info.dates.workshop === 'Sabtu, 28 November 2026'
-                  ? '28 November 2026'
-                  : info.dates.workshop,
-              munasSymposium:
-                info.dates?.munasSymposium || '29 November 2026 - 1 Desember 2026',
-            },
-          };
-          persistLightweightEventInfo(mergedInfo);
-          return mergedInfo;
-        });
+        applyCloudEventInfo(info);
       },
       onSessions: (cloudSessions) => {
-        if (isDirtyLocal('sessions') || inFlightCloudSyncRef.current.sessions > 0) {
+        if (shouldPauseCloudSnapshot('sessions')) {
           return;
         }
         const cleanedCloud = stripSessionKeyTakeaways(sortSessionsChronologically(cloudSessions));
@@ -1097,7 +1042,7 @@ export default function App() {
         } catch {}
       },
       onSpeakers: (cloudSpeakers) => {
-        if (isDirtyLocal('speakers') || inFlightCloudSyncRef.current.speakers > 0) {
+        if (shouldPauseCloudSnapshot('speakers')) {
           return;
         }
         setSpeakers(cloudSpeakers);
@@ -1106,7 +1051,7 @@ export default function App() {
         } catch {}
       },
       onExhibitors: (cloudExhibitors) => {
-        if (isDirtyLocal('exhibitors') || inFlightCloudSyncRef.current.exhibitors > 0) {
+        if (shouldPauseCloudSnapshot('exhibitors')) {
           return;
         }
         setExhibitors(cloudExhibitors);
@@ -1115,7 +1060,7 @@ export default function App() {
         } catch {}
       },
       onRooms: (cloudRooms) => {
-        if (isDirtyLocal('rooms') || inFlightCloudSyncRef.current.rooms > 0) {
+        if (shouldPauseCloudSnapshot('rooms')) {
           return;
         }
         setRooms(cloudRooms);
@@ -1143,37 +1088,98 @@ export default function App() {
       },
     });
 
-    return () => unsubscribeCatalog();
+    // Also pull fresh server documents once on mount so stale IndexedDB/localStorage cache never lingers
+    let cancelled = false;
+    fetchFreshCatalogFromFirestoreServer({ includeAdminPrivate: false, includeTemplates: false })
+      .then((fresh) => {
+        if (cancelled) return;
+        if (fresh.eventInfo && !shouldPauseCloudSnapshot('eventInfo')) {
+          applyCloudEventInfo(fresh.eventInfo);
+        }
+        if (fresh.sessions !== null && !shouldPauseCloudSnapshot('sessions')) {
+          const cleaned = stripSessionKeyTakeaways(sortSessionsChronologically(fresh.sessions));
+          setSessions(cleaned.sessions);
+          try {
+            localStorage.setItem('simposium_sessions_custom', JSON.stringify(cleaned.sessions));
+          } catch {}
+        }
+        if (fresh.speakers !== null && !shouldPauseCloudSnapshot('speakers')) {
+          setSpeakers(fresh.speakers);
+          try {
+            localStorage.setItem('simposium_speakers_custom', JSON.stringify(fresh.speakers));
+          } catch {}
+        }
+        if (fresh.exhibitors !== null && !shouldPauseCloudSnapshot('exhibitors')) {
+          setExhibitors(fresh.exhibitors);
+          try {
+            localStorage.setItem('simposium_exhibitors_custom', JSON.stringify(fresh.exhibitors));
+          } catch {}
+        }
+        if (fresh.rooms !== null && !shouldPauseCloudSnapshot('rooms')) {
+          setRooms(fresh.rooms);
+          try {
+            localStorage.setItem('simposium_rooms_custom', JSON.stringify(fresh.rooms));
+          } catch {}
+        }
+      })
+      .catch((err) => {
+        console.warn('Initial Firestore server refresh skipped (offline or unavailable):', err);
+      });
+
+    return () => {
+      cancelled = true;
+      unsubscribeCatalog();
+    };
   }, []);
 
-  // 2b. Lazy-Load Identity Card Templates (only downloaded when opening Participant Card or Admin)
+  // 2b. Lazy-Load Identity Card Templates (preloaded for logged-in participants and refreshed when opening Participant Card or Admin)
   useEffect(() => {
-    const needsCardTemplates = activeTab === 'admin' || isParticipantLoginModalOpen;
+    const needsCardTemplates =
+      activeTab === 'admin' || isParticipantLoginModalOpen || isParticipantLoggedIn;
     if (!needsCardTemplates) return;
 
     if (activeTab === 'admin') {
       const unsub = subscribeWorkshopCardTemplates((cloudTemplates) => {
         cardTemplatesLoadedRef.current = true;
-        if (isDirtyLocal('eventInfo')) return;
-        setEventInfo((prev) => ({
-          ...prev,
-          workshopIdentityCardTemplates: cloudTemplates,
-        }));
+        if (inFlightCloudSyncRef.current.eventInfo > 0) return;
+        setEventInfo((prev) => {
+          if (
+            isCloudAdminRef.current &&
+            isDirtyLocal('eventInfo') &&
+            prev.workshopIdentityCardTemplates &&
+            Object.keys(prev.workshopIdentityCardTemplates).length > 0
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            workshopIdentityCardTemplates: cloudTemplates,
+          };
+        });
       });
       return () => unsub();
     }
 
-    if (cardTemplatesLoadedRef.current) return;
     let cancelled = false;
     fetchWorkshopCardTemplatesOnce()
       .then((cloudTemplates) => {
         if (cancelled) return;
         cardTemplatesLoadedRef.current = true;
-        if (isDirtyLocal('eventInfo')) return;
-        setEventInfo((prev) => ({
-          ...prev,
-          workshopIdentityCardTemplates: cloudTemplates,
-        }));
+        if (inFlightCloudSyncRef.current.eventInfo > 0) return;
+        setEventInfo((prev) => {
+          if (
+            isCloudAdminRef.current &&
+            isDirtyLocal('eventInfo') &&
+            prev.workshopIdentityCardTemplates &&
+            Object.keys(prev.workshopIdentityCardTemplates).length > 0
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            workshopIdentityCardTemplates: cloudTemplates,
+          };
+        });
       })
       .catch((err) => {
         console.warn('Lazy load identity_card_templates failed:', err);
@@ -1182,9 +1188,9 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, isParticipantLoginModalOpen]);
+  }, [activeTab, isParticipantLoginModalOpen, isParticipantLoggedIn]);
 
-  // 2c. Lazy-Load E-Certificate Templates (only downloaded when opening E-Sertifikat, Participant Card, or Admin)
+  // 2c. Lazy-Load E-Certificate Templates (always refreshed from server when opening E-Sertifikat, Participant Card, or Admin)
   useEffect(() => {
     const needsCertTemplates =
       activeTab === 'admin' || activeTab === 'sertifikat' || isParticipantLoginModalOpen;
@@ -1193,26 +1199,45 @@ export default function App() {
     if (activeTab === 'admin') {
       const unsub = subscribeCertificateTemplates((cloudCertTemplates) => {
         certTemplatesLoadedRef.current = true;
-        if (isDirtyLocal('eventInfo')) return;
-        setEventInfo((prev) => ({
-          ...prev,
-          certificateTemplates: cloudCertTemplates,
-        }));
+        if (inFlightCloudSyncRef.current.eventInfo > 0) return;
+        setEventInfo((prev) => {
+          if (
+            isCloudAdminRef.current &&
+            isDirtyLocal('eventInfo') &&
+            prev.certificateTemplates &&
+            Object.keys(prev.certificateTemplates).length > 0
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            certificateTemplates: cloudCertTemplates,
+          };
+        });
       });
       return () => unsub();
     }
 
-    if (certTemplatesLoadedRef.current) return;
     let cancelled = false;
     fetchCertificateTemplatesOnce()
       .then((cloudCertTemplates) => {
         if (cancelled) return;
         certTemplatesLoadedRef.current = true;
-        if (isDirtyLocal('eventInfo')) return;
-        setEventInfo((prev) => ({
-          ...prev,
-          certificateTemplates: cloudCertTemplates,
-        }));
+        if (inFlightCloudSyncRef.current.eventInfo > 0) return;
+        setEventInfo((prev) => {
+          if (
+            isCloudAdminRef.current &&
+            isDirtyLocal('eventInfo') &&
+            prev.certificateTemplates &&
+            Object.keys(prev.certificateTemplates).length > 0
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            certificateTemplates: cloudCertTemplates,
+          };
+        });
       })
       .catch((err) => {
         console.warn('Lazy load certificate_templates failed:', err);
@@ -1248,35 +1273,9 @@ export default function App() {
             const hasUnsyncedLocalEdits = isDirtyLocal('participants');
 
             if (hasUnsyncedLocalEdits) {
-              if (isCloudWriteQuotaExhausted()) {
-                return;
-              }
-              const localToPush = [...latestCatalogRef.current.participants];
-              pendingLocalParticipantPushRef.current = true;
-              inFlightCloudSyncRef.current.participants += 1;
-              syncParticipantsToFirestore(localToPush)
-                .then(() => {
-                  clearDirtyAndRefresh('participants');
-                  markCloudSyncSuccess();
-                  showToast(`${localToPush.length} data peserta lokal disinkronkan ke Cloud!`);
-                })
-                .catch((err) => {
-                  console.error('Auto-push local participants failed:', err);
-                  const msg = isFirestoreQuotaError(err)
-                    ? QUOTA_EXCEEDED_TOAST
-                    : 'Gagal mengirim data peserta lokal ke Cloud Database.';
-                  setCloudSyncError(msg);
-                  if (isFirestoreQuotaError(err)) {
-                    showToast(QUOTA_EXCEEDED_TOAST);
-                  }
-                })
-                .finally(() => {
-                  pendingLocalParticipantPushRef.current = false;
-                  inFlightCloudSyncRef.current.participants = Math.max(
-                    0,
-                    inFlightCloudSyncRef.current.participants - 1
-                  );
-                });
+              // Do not silently overwrite Firestore participants with stale local cache;
+              // wait for Admin to explicitly choose "Muat dari Firestore" or "Kirim ke Cloud".
+              refreshUnsyncedCollections();
               return;
             }
 
@@ -1348,46 +1347,43 @@ export default function App() {
       }
 
       if (isDirtyLocal('roomAttendances')) {
-        if (isCloudWriteQuotaExhausted()) return;
-        const localToPush = [...latestCatalogRef.current.roomAttendances];
-        pendingLocalRoomAttendancePushRef.current = true;
-        inFlightCloudSyncRef.current.roomAttendances += 1;
-        syncRoomAttendancesToFirestore(localToPush)
-          .then(() => {
-            clearDirtyAndRefresh('roomAttendances');
-            markCloudSyncSuccess();
-            showToast(`${localToPush.length} data absensi ruangan lokal disinkronkan ke Cloud!`);
-          })
-          .catch((err) => {
-            console.error('Auto-push local room attendances failed:', err);
-            const msg = isFirestoreQuotaError(err)
-              ? QUOTA_EXCEEDED_TOAST
-              : 'Gagal mengirim data absensi ruangan lokal ke Cloud Database.';
-            setCloudSyncError(msg);
-          })
-          .finally(() => {
-            pendingLocalRoomAttendancePushRef.current = false;
-            inFlightCloudSyncRef.current.roomAttendances = Math.max(
-              0,
-              inFlightCloudSyncRef.current.roomAttendances - 1
-            );
-          });
+        // Do not silently overwrite Firestore room_attendances with stale local cache;
+        // wait for Admin to explicitly choose "Muat dari Firestore" or "Kirim ke Cloud".
+        refreshUnsyncedCollections();
         return;
       }
 
       const migrated = migrateRoomAttendanceRoomNames(cloudRecords);
-      setRoomAttendances(migrated.records);
-      saveStoredRoomAttendances(migrated.records);
+      const dayFixed = migrateRoomAttendanceDaysByDate(
+        migrated.records,
+        latestCatalogRef.current.sessions
+      );
+      const deduped = deduplicateExactRoomAttendances(dayFixed.records);
+      setRoomAttendances(deduped.records);
+      saveStoredRoomAttendances(deduped.records);
 
-      if (migrated.changed && !isCloudWriteQuotaExhausted()) {
+      if (
+        (migrated.changed || dayFixed.changed || deduped.changed) &&
+        !isCloudWriteQuotaExhausted()
+      ) {
         runTrackedCatalogSync(
           'roomAttendances',
-          () => syncRoomAttendancesToFirestore(migrated.records),
-          'Nama ruangan absensi diperbarui lokal ke Bima, namun gagal sinkron ke Cloud Database.'
+          () => syncRoomAttendancesToFirestore(deduped.records),
+          'Pembaruan data absensi ruangan tersimpan lokal, namun gagal sinkron ke Cloud Database.'
         );
-        showToast(
-          `${migrated.updatedCount} data absensi ruangan Antareja otomatis diperbarui menjadi Bima.`
-        );
+        if (deduped.changed) {
+          showToast(
+            `${deduped.removedCount} data absensi ganda (No. Registrasi, ruangan, tanggal, dan jam sama) otomatis dihapus dan disinkronkan ke Cloud.`
+          );
+        } else if (dayFixed.changed) {
+          showToast(
+            `Label hari pada ${dayFixed.updatedCount} data absensi otomatis disesuaikan dengan tanggal kehadiran.`
+          );
+        } else if (migrated.changed) {
+          showToast(
+            `${migrated.updatedCount} data absensi ruangan Antareja otomatis diperbarui menjadi Bima.`
+          );
+        }
       }
     });
 
@@ -1447,11 +1443,10 @@ export default function App() {
 
   const activeParticipantAttendances: ParticipantAttendanceEntry[] = React.useMemo(() => {
     if (!isParticipantLoggedIn) return [];
-    const localEntries = getLocalParticipantRoomAttendances(currentUser, roomAttendances);
-    if (cloudParticipantAttendances && cloudParticipantAttendances.length > 0) {
+    if (cloudParticipantAttendances !== null) {
       return cloudParticipantAttendances;
     }
-    return localEntries;
+    return getLocalParticipantRoomAttendances(currentUser, roomAttendances);
   }, [isParticipantLoggedIn, currentUser, roomAttendances, cloudParticipantAttendances]);
 
   // 5. Auto-login Participant via URL QR/Link (?id_registrant=... or ?registrant=...)
@@ -1497,8 +1492,8 @@ export default function App() {
     setCloudSyncError(null);
     setIsCloudSyncing(true);
     const keys: Array<
-      'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants' | 'roomAttendances'
-    > = ['sessions', 'speakers', 'exhibitors', 'rooms', 'participants', 'roomAttendances'];
+      'eventInfo' | 'sessions' | 'speakers' | 'exhibitors' | 'rooms' | 'participants' | 'roomAttendances'
+    > = ['eventInfo', 'sessions', 'speakers', 'exhibitors', 'rooms', 'participants', 'roomAttendances'];
     keys.forEach((k) => {
       inFlightCloudSyncRef.current[k] += 1;
     });
@@ -1592,76 +1587,110 @@ export default function App() {
     }
   };
 
+  const handlePullFromFirestore = async () => {
+    setCloudSyncError(null);
+    setIsCloudSyncing(true);
+    try {
+      // Clear all stale dirty flags first so Firestore server becomes 100% authoritative
+      (Object.keys(DIRTY_LOCAL_KEYS) as DirtyCollectionKey[]).forEach((key) => {
+        clearDirtyLocal(key);
+      });
+      refreshUnsyncedCollections();
+
+      const fresh = await fetchFreshCatalogFromFirestoreServer({
+        includeAdminPrivate: isCloudAdmin,
+        includeTemplates: true,
+      });
+
+      if (fresh.eventInfo) {
+        const mergedEvent: SymposiumInfo = {
+          ...SYMPOSIUM_INFO,
+          ...fresh.eventInfo,
+          workshopIdentityCardTemplates: fresh.workshopCardTemplates,
+          certificateTemplates: fresh.certificateTemplates,
+          dates: {
+            ...SYMPOSIUM_INFO.dates,
+            ...(fresh.eventInfo.dates || {}),
+            workshop:
+              !fresh.eventInfo.dates?.workshop ||
+              fresh.eventInfo.dates.workshop === 'Sabtu, 28 November 2026'
+                ? '28 November 2026'
+                : fresh.eventInfo.dates.workshop,
+            munasSymposium:
+              fresh.eventInfo.dates?.munasSymposium || '29 November 2026 - 1 Desember 2026',
+          },
+        };
+        setEventInfo(mergedEvent);
+        persistLightweightEventInfo(mergedEvent);
+      }
+      if (fresh.sessions !== null) {
+        const cleaned = stripSessionKeyTakeaways(sortSessionsChronologically(fresh.sessions));
+        setSessions(cleaned.sessions);
+        try {
+          localStorage.setItem('simposium_sessions_custom', JSON.stringify(cleaned.sessions));
+        } catch {}
+      }
+      if (fresh.speakers !== null) {
+        setSpeakers(fresh.speakers);
+        try {
+          localStorage.setItem('simposium_speakers_custom', JSON.stringify(fresh.speakers));
+        } catch {}
+      }
+      if (fresh.exhibitors !== null) {
+        setExhibitors(fresh.exhibitors);
+        try {
+          localStorage.setItem('simposium_exhibitors_custom', JSON.stringify(fresh.exhibitors));
+        } catch {}
+      }
+      if (fresh.rooms !== null) {
+        setRooms(fresh.rooms);
+        try {
+          localStorage.setItem('simposium_rooms_custom', JSON.stringify(fresh.rooms));
+        } catch {}
+      }
+      setActiveBroadcast(fresh.broadcast);
+      if (fresh.participants) {
+        setParticipants(fresh.participants);
+        saveStoredParticipants(fresh.participants);
+      }
+      if (fresh.roomAttendances) {
+        const migrated = migrateRoomAttendanceRoomNames(fresh.roomAttendances);
+        const dayFixed = migrateRoomAttendanceDaysByDate(
+          migrated.records,
+          fresh.sessions || latestCatalogRef.current.sessions
+        );
+        const deduped = deduplicateExactRoomAttendances(dayFixed.records);
+        setRoomAttendances(deduped.records);
+        saveStoredRoomAttendances(deduped.records);
+      }
+
+      markCloudSyncSuccess();
+      showToast('Seluruh data berhasil dimuat ulang langsung dari Cloud Firestore!');
+    } catch (err) {
+      console.error('Pull from Firestore failed:', err);
+      const errMsg = isFirestoreQuotaError(err)
+        ? QUOTA_EXCEEDED_TOAST
+        : 'Gagal memuat data dari Cloud Firestore. Periksa koneksi internet Anda.';
+      setCloudSyncError(errMsg);
+      showToast(errMsg);
+    } finally {
+      setIsCloudSyncing(false);
+    }
+  };
+
   const handleCloudAdminSignIn = async () => {
     try {
       const user = await signInWithGoogle();
       const { isAdmin } = await ensureUserProfileAndCheckAdmin(user);
       if (isAdmin) {
-        const syncedLabels: string[] = [];
-        if (isDirtyLocal('eventInfo')) {
-          await saveEventInfoToFirestore(latestCatalogRef.current.eventInfo, user.uid);
-          clearDirtyAndRefresh('eventInfo');
-          syncedLabels.push('Pengaturan Event');
-        }
-        if (isDirtyLocal('sessions')) {
-          inFlightCloudSyncRef.current.sessions += 1;
-          try {
-            await syncSessionsToFirestore(latestCatalogRef.current.sessions);
-            clearDirtyAndRefresh('sessions');
-            syncedLabels.push('Jadwal');
-          } finally {
-            inFlightCloudSyncRef.current.sessions = Math.max(0, inFlightCloudSyncRef.current.sessions - 1);
-          }
-        }
-        if (isDirtyLocal('speakers')) {
-          inFlightCloudSyncRef.current.speakers += 1;
-          try {
-            await syncSpeakersToFirestore(latestCatalogRef.current.speakers);
-            clearDirtyAndRefresh('speakers');
-            syncedLabels.push('Pembicara');
-          } finally {
-            inFlightCloudSyncRef.current.speakers = Math.max(0, inFlightCloudSyncRef.current.speakers - 1);
-          }
-        }
-        if (isDirtyLocal('exhibitors')) {
-          inFlightCloudSyncRef.current.exhibitors += 1;
-          try {
-            await syncExhibitorsToFirestore(latestCatalogRef.current.exhibitors);
-            clearDirtyAndRefresh('exhibitors');
-            syncedLabels.push('Pameran');
-          } finally {
-            inFlightCloudSyncRef.current.exhibitors = Math.max(0, inFlightCloudSyncRef.current.exhibitors - 1);
-          }
-        }
-        if (isDirtyLocal('rooms')) {
-          inFlightCloudSyncRef.current.rooms += 1;
-          try {
-            await syncRoomsToFirestore(latestCatalogRef.current.rooms);
-            clearDirtyAndRefresh('rooms');
-            syncedLabels.push('Ruangan');
-          } finally {
-            inFlightCloudSyncRef.current.rooms = Math.max(0, inFlightCloudSyncRef.current.rooms - 1);
-          }
-        }
-        if (isDirtyLocal('roomAttendances')) {
-          inFlightCloudSyncRef.current.roomAttendances += 1;
-          try {
-            await syncRoomAttendancesToFirestore(latestCatalogRef.current.roomAttendances);
-            clearDirtyAndRefresh('roomAttendances');
-            syncedLabels.push('Absensi Ruangan');
-          } finally {
-            inFlightCloudSyncRef.current.roomAttendances = Math.max(
-              0,
-              inFlightCloudSyncRef.current.roomAttendances - 1
-            );
-          }
-        }
         setIsCloudAdmin(true);
         setIsAdminAuthenticated(true);
+        refreshUnsyncedCollections();
         markCloudSyncSuccess();
+        const pendingDirty = getDirtyCollections();
         showToast(
-          syncedLabels.length > 0
-            ? `Terhubung ke Cloud & perubahan lokal (${syncedLabels.join(', ')}) tersinkron (${user.email})`
+          pendingDirty.length > 0
+            ? `Terhubung sebagai ${user.email}. Ada ${pendingDirty.length} bagian lokal belum tersinkron — pilih Muat dari Firestore atau Kirim ke Cloud.`
             : `Terhubung ke Cloud Database sebagai ${user.email}`
         );
       } else {
@@ -1923,6 +1952,7 @@ export default function App() {
           onPreviewSessionReminder={triggerPreviewReminder}
           lastCloudSyncedAt={lastCloudSyncedAt}
           onForceCloudSync={handleForceCloudSync}
+          onPullFromCloud={handlePullFromFirestore}
           onCloudAdminSignIn={handleCloudAdminSignIn}
           onCloudSignInAndSyncParticipants={handleCloudSignInAndSyncParticipants}
           onOpenQRCodeModal={() => setIsQRCodeModalOpen(true)}

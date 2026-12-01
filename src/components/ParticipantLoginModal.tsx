@@ -177,12 +177,7 @@ export const ParticipantLoginModal: React.FC<ParticipantLoginModalProps> = ({
               )}
             </div>
             <div>
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700">
-                <span className="uppercase tracking-wider">Akses Peserta</span>
-                <span className="text-emerald-300" aria-hidden="true">·</span>
-                <span className="text-slate-500 font-semibold">Simposium &amp; Workshop</span>
-              </div>
-              <h2 id="participant-login-title" className="text-lg sm:text-xl font-black text-slate-900 tracking-tight mt-0.5">
+              <h2 id="participant-login-title" className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
                 {isParticipantLoggedIn && !showSwitchForm
                   ? activeView === 'certificate'
                     ? 'E-Sertifikat Peserta'

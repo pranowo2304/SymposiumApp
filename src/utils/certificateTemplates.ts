@@ -7,7 +7,10 @@ import {
   Session,
   SymposiumInfo,
 } from '../types';
-import { getWorkshopCardSlots } from './workshopCardTemplates';
+import {
+  getWorkshopCardSlots,
+  resolveParticipantPackageEntitlement,
+} from './workshopCardTemplates';
 import { extractParticipantIdRegistrant } from '../data/participantData';
 
 export const CERTIFICATE_CANVAS_W = 1600;
@@ -399,71 +402,6 @@ export async function compressCertificateTemplateFile(file: File): Promise<strin
   return sourceCanvas.toDataURL('image/jpeg', 0.6);
 }
 
-const STOPWORDS = new Set([
-  'workshop',
-  'ws',
-  'pass',
-  'only',
-  'saja',
-  'full',
-  'all',
-  'access',
-  'semua',
-  'simposium',
-  'symposium',
-  'dan',
-  'and',
-  'with',
-  'plus',
-  'paket',
-  'tiket',
-  'ticket',
-  'hands',
-  'on',
-  'handson',
-  'sesi',
-  'session',
-  'track',
-  'peserta',
-  'member',
-  'vip',
-  'speaker',
-  'pembicara',
-  'panitia',
-  'untuk',
-  'khusus',
-]);
-
-function normalizeWords(input: string): string {
-  return input
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function scoreTicketForWorkshop(normalizedText: string, workshopLabel: string): number {
-  if (!normalizedText) return 0;
-  const padded = ` ${normalizedText} `;
-  const core = normalizeWords(workshopLabel).replace(/^workshop\s+/, '').trim();
-  if (core.length >= 4 && padded.includes(` ${core} `)) {
-    return 100 + core.length;
-  }
-  const tokens = Array.from(
-    new Set(
-      normalizeWords(workshopLabel)
-        .split(' ')
-        .filter((tok) => tok.length >= 3 && !STOPWORDS.has(tok))
-    )
-  );
-  if (tokens.length === 0) return 0;
-  let matches = 0;
-  for (const tok of tokens) {
-    if (padded.includes(` ${tok} `)) matches += 1;
-  }
-  return matches > 0 ? matches * 10 + (matches / tokens.length) * 5 : 0;
-}
-
 export function getCertificateReleaseStatus(eventInfo?: SymposiumInfo): CertificateReleaseStatus {
   return {
     symposium: eventInfo?.certificateReleaseStatus?.symposium !== false,
@@ -487,7 +425,8 @@ export interface ResolvedParticipantCertificate {
 }
 
 /**
- * Resolves which uploaded certificates are available for a participant based on their ticket/role.
+ * Resolves which uploaded certificates are available for a participant strictly based on their
+ * registered ticket/package (using the exact same entitlement engine as ID Cards).
  * By default filters out categories not yet released by Admin unless includeUnreleased is true.
  */
 export function resolveParticipantCertificates(
@@ -500,95 +439,25 @@ export function resolveParticipantCertificates(
   );
   if (uploadedList.length === 0) return [];
 
-  const ticketRaw = (participant.ticketType || '').trim();
-  const ticketStripped = ticketRaw
-    .replace(
-      /(?:tidak|tdk|ga|gak|nggak|bukan|tanpa|non|no|without)\s+(?:ikut\s+|mengikuti\s+|termasuk\s+|ada\s+)?(?:workshop|\bws\b|hands[\s-]*on|wetlab|drylab)[^,+;/|()]*/gi,
-      ' '
-    )
-    .trim();
-  const ticketLower = ticketStripped.toLowerCase();
-  const roleLower = (participant.role || '').trim().toLowerCase();
+  const sympTemplates = uploadedList.filter(
+    (t) => t.category === 'symposium' || t.templateKey === 'symposium'
+  );
+  const wsTemplates = uploadedList.filter(
+    (t) => t.category !== 'symposium' && t.templateKey !== 'symposium'
+  );
 
-  const customParts: string[] = [];
-  let hasAffirmativeWorkshopField = false;
-  if (participant.customFields && typeof participant.customFields === 'object') {
-    Object.entries(participant.customFields).forEach(([key, val]) => {
-      const cleaned = String(val ?? '').trim();
-      const lowerVal = cleaned.toLowerCase();
-      if (
-        !cleaned ||
-        ['-', '0', 'no', 'none', 'tidak', 'false', 'n/a', 'na', 'belum'].includes(lowerVal) ||
-        /^(?:tidak|tdk|ga|gak|nggak|bukan|tanpa|non|no|none|belum|without)\b/i.test(lowerVal) ||
-        /^(?:hanya\s+)?(?:simposium|symposium|munas)(?:\s+(?:only|saja|full\s*pass))?$/i.test(lowerVal)
-      ) {
-        return;
-      }
-      if (/workshop|\bws\b|hands[\s-]*on|wetlab|drylab/i.test(key)) {
-        hasAffirmativeWorkshopField = true;
-        customParts.push(cleaned);
-      } else if (
-        /(?:paket|tiket|ticket|pass|track)/i.test(key) &&
-        /workshop|\bws\b|hands[\s-]*on|wetlab|drylab|vet\s*nurse|versus|mass\s*hunt|all[\s-]*access/i.test(
-          cleaned
-        )
-      ) {
-        customParts.push(cleaned);
-      }
-    });
-  }
-
-  const combinedRaw = `${ticketStripped} ${customParts.join(' ')}`.trim();
-  const combinedLower = combinedRaw.toLowerCase();
-  const combinedNormalized = normalizeWords(combinedRaw);
-  const isPrivileged = /(panitia|admin|committee|speaker|pembicara|narasumber|moderator|instruktur|vip)/i.test(roleLower);
-  const isWorkshopFullPass = /workshop\s*full\s*pass|semua\s*workshop|all\s*workshop/i.test(combinedLower);
-  const hasGenericWorkshop =
-    hasAffirmativeWorkshopField ||
-    /workshop|\bws\b|hands[\s-]*on|wetlab|drylab|vet\s*nurse|versus|mass\s*hunt/i.test(combinedLower);
-  const hasExplicitSymposium = /simposium|symposium|munas|kongres|congress|plenary/i.test(combinedLower);
-  const isAllAccess =
-    /all[\s-]*access|full[\s-]*access|paket\s*lengkap/i.test(combinedLower) ||
-    (/\bvip\b|\bspeaker\b|\bpembicara\b|\bpanitia\b/i.test(ticketLower) &&
-      !hasGenericWorkshop &&
-      !hasExplicitSymposium) ||
-    (!ticketRaw && isPrivileged);
-  const hasSymposium =
-    hasExplicitSymposium ||
-    isAllAccess ||
-    (!hasGenericWorkshop &&
-      !isWorkshopFullPass &&
-      (/full\s*pass|member|peserta|regular|reguler/i.test(ticketLower) || !ticketRaw));
-
-  const idCode = (extractParticipantIdRegistrant(participant) || participant.badgeId || participant.id || '001').trim();
-
-  const sympTemplates = uploadedList.filter((t) => t.category === 'symposium' || t.templateKey === 'symposium');
-  const wsTemplates = uploadedList.filter((t) => t.category !== 'symposium' && t.templateKey !== 'symposium');
+  const entitlement = resolveParticipantPackageEntitlement(
+    participant,
+    wsTemplates,
+    (tpl) => tpl.templateLabel
+  );
 
   const eligible: CertificateTemplate[] = [];
-
-  if (hasSymposium) {
+  if (entitlement.includeSymposium) {
     eligible.push(...sympTemplates);
   }
-
-  if (wsTemplates.length > 0) {
-    const scored = wsTemplates.map((tpl) => ({
-      tpl,
-      score: scoreTicketForWorkshop(combinedNormalized, tpl.templateLabel),
-    }));
-    const maxScore = scored.reduce((m, item) => (item.score > m ? item.score : m), 0);
-    if (maxScore > 0) {
-      scored
-        .filter((item) => item.score > 0 && (item.score >= 100 || item.score >= maxScore))
-        .forEach((item) => eligible.push(item.tpl));
-    } else if (isAllAccess || isWorkshopFullPass || hasGenericWorkshop) {
-      eligible.push(...wsTemplates);
-    }
-  }
-
-  // Fallback only for non-workshop custom ticket labels when symposium template exists
-  if (eligible.length === 0 && !hasGenericWorkshop && !isWorkshopFullPass && sympTemplates.length > 0) {
-    eligible.push(sympTemplates[0]);
+  if (entitlement.matchedWorkshops.length > 0) {
+    eligible.push(...entitlement.matchedWorkshops);
   }
 
   const finalTemplates = options?.includeUnreleased
@@ -600,6 +469,13 @@ export function resolveParticipantCertificates(
             : 'workshop';
         return isCertificateCategoryReleased(category, eventInfo);
       });
+
+  const idCode = (
+    extractParticipantIdRegistrant(participant) ||
+    participant.badgeId ||
+    participant.id ||
+    '001'
+  ).trim();
 
   return finalTemplates.map((tpl) => {
     const prefix = (tpl.certificateNumberPrefix || (tpl.category === 'symposium' ? 'CERT-SYMP-2026-' : 'CERT-WS-2026-')).trim();

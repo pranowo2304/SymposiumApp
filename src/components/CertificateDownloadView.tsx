@@ -179,8 +179,17 @@ export const CertificateDownloadView: React.FC<CertificateDownloadViewProps> = (
     setIsVerifying(true);
     try {
       const localMatch = findParticipantByIdRegistrant(cleaned, participants);
-      const cloudMatch = localMatch ? null : await lookupParticipantByIdRegistrantInFirestore(cleaned);
-      const resolved = localMatch || cloudMatch;
+      const cloudMatch = await lookupParticipantByIdRegistrantInFirestore(cleaned).catch(() => null);
+      const resolved = cloudMatch
+        ? localMatch
+          ? {
+              ...localMatch,
+              ...cloudMatch,
+              id: localMatch.id || cloudMatch.id,
+              email: localMatch.email || cloudMatch.email,
+            }
+          : cloudMatch
+        : localMatch;
 
       if (!resolved) {
         setErrorMsg(
@@ -268,7 +277,19 @@ export const CertificateDownloadView: React.FC<CertificateDownloadViewProps> = (
           </div>
 
           <div className="self-start sm:self-center shrink-0">
-            {releasedReadyCount > 0 ? (
+            {isParticipantLoggedIn ? (
+              eligibleCertificates.length > 0 ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs font-bold text-amber-200">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  {eligibleCertificates.length} Sertifikat Siap Diunduh
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/30 text-xs font-bold text-amber-200">
+                  <Lock className="w-4 h-4 text-amber-300" />
+                  {lockedCertificates.length > 0 ? 'Belum Dibagikan' : 'Belum Tersedia'}
+                </span>
+              )
+            ) : releasedReadyCount > 0 ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs font-bold text-amber-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 {releasedReadyCount} / {templateSlots.length} Siap Diunduh

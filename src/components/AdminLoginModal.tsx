@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, ShieldAlert, X, Cloud, LogIn, CheckCircle2 } from 'lucide-react';
+import { Lock, ShieldAlert, X, LogIn } from 'lucide-react';
 import { signInWithGoogle, signOutFirebase, formatFirebaseAuthError } from '../firebase';
 import { ensureUserProfileAndCheckAdmin } from '../services/firestoreSyncService';
 
@@ -89,33 +89,15 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             </div>
           )}
 
-          {/* Cloud Database Google Admin Login (Mandatory — Local-only mode disabled) */}
-          <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 space-y-3">
-            <div className="flex items-center gap-2">
-              <Cloud className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span className="text-xs font-extrabold text-emerald-800 uppercase tracking-wider">
-                Login Admin Cloud (Wajib Google)
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Mode edit lokal telah dinonaktifkan agar data tidak berbeda antar perangkat. Masuk dengan akun Google Administrator untuk mengelola Logo, Jadwal, Pembicara, Pameran, Ruangan, dan Data Peserta secara langsung ke Cloud Database.
-            </p>
-            <div className="flex items-start gap-2 text-[11px] text-emerald-900 bg-white/80 border border-emerald-200/70 rounded-xl p-2.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <span>
-                Semua perubahan yang disimpan otomatis tersinkron ke seluruh perangkat peserta secara real-time.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={handleGoogleAdminLogin}
-              disabled={isGoogleLoading}
-              className="w-full min-h-[48px] py-2.5 px-4 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/25 transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-            >
-              <LogIn className="w-4 h-4" />
-              <span>{isGoogleLoading ? 'Memverifikasi Akun Google...' : 'Masuk Admin dengan Google'}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleGoogleAdminLogin}
+            disabled={isGoogleLoading}
+            className="w-full min-h-[48px] py-2.5 px-4 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/25 transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>{isGoogleLoading ? 'Memverifikasi Akun Google...' : 'Masuk Admin dengan Google'}</span>
+          </button>
 
           <div className="flex items-center justify-end pt-1">
             <button

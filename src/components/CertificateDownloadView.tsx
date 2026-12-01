@@ -576,10 +576,6 @@ export const CertificateDownloadView: React.FC<CertificateDownloadViewProps> = (
                           <h3 className="text-sm font-black text-slate-900">
                             {cert.template.templateLabel}
                           </h3>
-                          <p className="text-[11px] text-slate-500 font-mono">
-                            No. {cert.certificateNumber}
-                            {cert.dateText ? ` · ${cert.dateText}` : ''}
-                          </p>
                         </div>
 
                         <div className="flex items-center gap-2">

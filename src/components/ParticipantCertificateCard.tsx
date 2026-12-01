@@ -261,10 +261,6 @@ export const ParticipantCertificateCard: React.FC<ParticipantCertificateCardProp
           <p className="text-xs font-black text-white truncate">
             {activeCert.template.templateLabel}
           </p>
-          <p className="text-[11px] text-slate-400 font-mono truncate">
-            No. {activeCert.certificateNumber}
-            {activeCert.dateText ? ` · ${activeCert.dateText}` : ''}
-          </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
